@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { RETENTION_MS } from "../config.ts";
 
 /** A mail as the doorbell keys it: requeued mail (one more delivery) counts as new. */
 export interface MailKey {
@@ -33,8 +34,8 @@ export interface WaiterState {
   close(): void;
 }
 
-/** Sessions not seen for this long are forgotten. */
-const KEEP_MS = 14 * 24 * 3600_000;
+/** Sessions not seen for this long are forgotten: the index's retention window (PII-03). */
+const KEEP_MS = RETENTION_MS;
 
 /** `PRAGMA user_version` of waiters.db; raise it with any change to the tables below. */
 const SCHEMA_VERSION = 1;

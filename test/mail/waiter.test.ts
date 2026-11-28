@@ -112,10 +112,13 @@ describe("rung mail", () => {
     expect(a.takeNew("s-1", [k(1)], 2)).toEqual([k(1)]);
   });
 
-  test("a session not seen for 14 days is forgotten at the next claim", () => {
+  test("a session not seen for the 7-day retention window is forgotten at the next claim", () => {
+    const day = 24 * 3600_000;
     const a = state();
     a.takeNew("s-1", [k(1)], 0);
-    a.claim("s-2", 1, 15 * 24 * 3600_000);
-    expect(a.takeNew("s-1", [k(1), k(2)], 15 * 24 * 3600_000 + 1)).toEqual([]);
+    a.claim("s-2", 1, 6 * day);
+    expect(a.takeNew("s-1", [k(1), k(2)], 6 * day + 1)).toEqual([k(2)]); // still known
+    a.claim("s-2", 1, 14 * day);
+    expect(a.takeNew("s-1", [k(1), k(2), k(3)], 14 * day + 1)).toEqual([]); // forgotten
   });
 });

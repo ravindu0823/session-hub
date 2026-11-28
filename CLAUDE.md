@@ -117,7 +117,7 @@ scripts/                   build, install/uninstall helpers, Windows report, GUI
   rail for a role's own mistakes, not a sandbox: it fails open, and shell tools are not matched.
   `hub mail wait` reads the same hook input as `hub mail hook` (only `hook_event_name` and `session_id`) and keeps
   `run\waiters\waiters.db` (its own SQLite file, never hub.db: per session a waiter lease, the rung mail ids and
-  delivery counts; sessions unseen for 14 days are dropped); its stderr doorbell names only mail ids, kinds and
+  delivery counts; sessions unseen for 7 days, the retention window, are dropped); its stderr doorbell names only mail ids, kinds and
   sender roles. A waiter is a `bin\hub.exe` process that can live up to 24 h per session; it exits within a second
   when `run\daemon.stopped` or `bin\hub.exe.new` exists or hub.db is gone, so install and uninstall can replace or
   remove the exe.
