@@ -8,6 +8,7 @@ import {
   type RolesConfig,
   roleOfSession,
 } from "./roles.ts";
+import { fireSchedules, localOffsetMinutes } from "./schedule.ts";
 import {
   type AnswerResult,
   type DecisionRow,
@@ -335,6 +336,8 @@ export interface UpkeepResult {
   requeued: number;
   flagged: number;
   closed: number;
+  /** Mails sent by schedules in this pass. */
+  scheduled: number;
 }
 
 /** An open decision nobody answered is closed after this long, so retention can remove it (PII-03). */
@@ -344,9 +347,15 @@ export const OPEN_DECISION_MAX_MS = 30 * 86_400_000;
  * The daemon's pass: delivered mail of ended sessions goes back to the queue; queued mail past its
  * expiry expires; delivered mail unacknowledged after the timeout is flagged; an open decision older
  * than OPEN_DECISION_MAX_MS is closed. Expired and flagged mail each tell their sender once, and a
- * closed decision its role, by mail from the hub (never about the hub's own mail).
+ * closed decision its role, by mail from the hub (never about the hub's own mail). Then each schedule
+ * whose slot is due sends its mail (`fireSchedules`).
  */
-export function mailUpkeep(store: Store, cfg: RolesConfig, now: number): UpkeepResult {
+export function mailUpkeep(
+  store: Store,
+  cfg: RolesConfig,
+  now: number,
+  offsetMinutes: number = localOffsetMinutes(now),
+): UpkeepResult {
   const mail = store.mail();
   return store.tx(() => {
     const requeued = mail.requeueEnded();
@@ -392,11 +401,13 @@ export function mailUpkeep(store: Store, cfg: RolesConfig, now: number): UpkeepR
         expiresAt: now + cfg.expiryMs,
       });
     }
+    const scheduled = fireSchedules(store, cfg, now, offsetMinutes);
     return {
       expired: expired.length,
       requeued: requeued.length,
       flagged: flagged.length,
       closed: closed.length,
+      scheduled,
     };
   });
 }

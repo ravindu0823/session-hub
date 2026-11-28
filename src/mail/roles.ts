@@ -5,6 +5,7 @@
  */
 
 import type { RoleGuard } from "../guard/policy.ts";
+import { maskSecrets } from "../security/mask.ts";
 
 /** Lower-case letters, digits, ".", "_" and "-", starting with a letter or digit; 1 to 64 characters. */
 const ROLE_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -66,6 +67,8 @@ export interface RolesConfig {
   roles: RoleEntry[];
   /** Question prefixes in use by families with no catalogue entry; no role may take them. */
   reservedPrefixes: string[];
+  /** Timed mail the daemon sends from the hub to a role (`schedules` in roles.json). */
+  schedules: Schedule[];
   /** How long queued mail waits for its role before it expires. */
   expiryMs: number;
   /** How long delivered mail may stay unacknowledged before its sender is told. */
@@ -269,6 +272,7 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     reservedPrefixes: [],
     expiryMs: DEFAULT_EXPIRY_MS,
     ackTimeoutMs: DEFAULT_ACK_TIMEOUT_MS,
+    schedules: [],
   };
   if (text === null) return cfg;
   let json: unknown;
@@ -291,6 +295,7 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     cfg.reservedPrefixes = list as string[];
   }
   checkPrefixes(cfg);
+  if (json.schedules !== undefined) cfg.schedules = parseSchedules(json.schedules);
   if (json.mail !== undefined) {
     if (!isRecord(json.mail)) throw new RolesConfigError("mail must be an object");
     if (json.mail.expiryHours !== undefined) {
@@ -307,6 +312,65 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     }
   }
   return cfg;
+}
+
+/** Mail the daemon sends from the hub to role `to` at each local `HH:MM` in `at`. */
+export interface Schedule {
+  id: string;
+  to: string;
+  at: string[];
+  body: string;
+}
+
+const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const MAX_SCHEDULES = 20;
+const MAX_SLOTS = 24;
+const MAX_SCHEDULE_BODY = 2_000;
+
+function parseSchedules(v: unknown): Schedule[] {
+  if (!Array.isArray(v) || v.length > MAX_SCHEDULES) {
+    throw new RolesConfigError(`schedules must be a list of up to ${MAX_SCHEDULES}`);
+  }
+  const seen = new Set<string>();
+  return v.map((e): Schedule => {
+    if (!isRecord(e)) throw new RolesConfigError("each schedule must be an object");
+    const { id, to, at, body } = e;
+    if (typeof id !== "string" || !isRoleName(id) || seen.has(id)) {
+      throw new RolesConfigError(
+        `schedule "${String(id)}": id must be a unique name (a-z, 0-9, ".", "_", "-")`,
+      );
+    }
+    seen.add(id);
+    if (typeof to !== "string" || !isRoleName(to) || isReservedRole(to)) {
+      throw new RolesConfigError(`schedule "${id}": to must be a role name, not owner or hub`);
+    }
+    if (
+      !Array.isArray(at) ||
+      at.length === 0 ||
+      at.length > MAX_SLOTS ||
+      !at.every((t) => typeof t === "string" && HHMM_RE.test(t)) ||
+      new Set(at).size !== at.length
+    ) {
+      throw new RolesConfigError(
+        `schedule "${id}": at must be 1 to ${MAX_SLOTS} different HH:MM times`,
+      );
+    }
+    if (
+      typeof body !== "string" ||
+      body.trim() === "" ||
+      body.length > MAX_SCHEDULE_BODY ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
+      /[\u0000-\u0008\u000b-\u001f\u007f]/.test(body)
+    ) {
+      throw new RolesConfigError(
+        `schedule "${id}": body must be 1 to ${MAX_SCHEDULE_BODY} characters of text`,
+      );
+    }
+    if (maskSecrets(body) !== body) {
+      throw new RolesConfigError(`schedule "${id}": body looks like it holds a secret`);
+    }
+    return { id, to, at: at as string[], body };
+  });
 }
 
 export type RoleResult = { role: string } | { error: string };

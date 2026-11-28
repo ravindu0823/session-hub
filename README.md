@@ -361,6 +361,23 @@ says it was recorded outside Claude Code and is not proof of who sent it. The ma
 `hub.db`; after an update they refuse to run until the new daemon has upgraded it. Mail that looks like it holds a token, key, password or
 card number is refused.
 
+**Schedules.** `roles.json` can list timed mail that the daemon sends from `hub` to a role, so the role's doorbell
+wakes its session at set local times:
+
+```json
+{
+  "schedules": [
+    { "id": "monitor", "to": "lead", "at": ["09:03", "14:03", "19:03"], "body": "Run the monitor checks." }
+  ]
+}
+```
+
+Each due slot sends one `task` mail on thread `sched:<id>`, ending with `scheduled 14:03`. A slot missed while the PC
+slept or the daemon was stopped is sent once when the daemon runs again, marked `late: sent <time>`; older missed
+slots are not sent. No new mail is sent while the schedule's last one is still queued, so mail never piles up. Times
+are the PC's local time. A body that looks like it holds a secret, a bad time or a duplicate id makes `roles.json`
+invalid. Nothing besides the mail is stored.
+
 **Role guard.** A role in `roles.json` can carry a tool policy, for example to keep a coordinating session from
 doing work that belongs to other sessions:
 

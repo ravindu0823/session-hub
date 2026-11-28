@@ -241,6 +241,14 @@ export class MailStore {
     return rows.map(toMail);
   }
 
+  /** The newest mail `fromRole` sent on `thread`, or null. */
+  lastOnThread(thread: string, fromRole: string): MailRow | null {
+    const r = this.db
+      .query("SELECT * FROM mail WHERE thread = ? AND from_role = ? ORDER BY id DESC LIMIT 1")
+      .get(thread, fromRole) as Row | null;
+    return r ? toMail(r) : null;
+  }
+
   /** A role's sent mail, newest first. */
   sent(fromRole: string, limit: number): MailRow[] {
     const rows = this.db
