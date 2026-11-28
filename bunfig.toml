@@ -12,6 +12,7 @@ coveragePathIgnorePatterns = [
   "src/tui/**",
   "src/platform/windows/**",
   "src/cli.ts",
+  "src/cli-main.ts",
   "src/cli/real-deps.ts",
   "src/platform/fake.ts",
   # The taskkill /T call only runs on Windows, so the Linux CI runner can never cover it.
