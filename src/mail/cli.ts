@@ -590,7 +590,7 @@ function bareLine(role: string): RoleLine {
  * run in a role's claimed folder under another name (they should hand over through the launcher).
  */
 function catalogueProblems(
-  cfg: ReturnType<typeof parseRolesConfig>,
+  cfg: RolesConfig,
   sessions: readonly PlacedSession[],
   exists: (p: string) => boolean,
 ) {
@@ -599,6 +599,9 @@ function catalogueProblems(
   for (const e of roles) {
     for (const c of new Set(e.telegramChats)) byChat.set(c, [...(byChat.get(c) ?? []), e.role]);
   }
+  const misnamed = sessions
+    .map((x) => ({ name: x.name, claim: wrongNameIn(cfg, x) }))
+    .filter((x) => x.claim !== null);
   const out = new Map<string, string[]>();
   for (const e of roles) {
     const list: string[] = [];
@@ -610,12 +613,12 @@ function catalogueProblems(
         list.push(`telegram chat "${c}" is also listed by role ${others.join(", ")}`);
       }
     }
-    for (const x of sessions) {
-      if (wrongNameIn(cfg, x) === e.role) {
-        list.push(
-          `session ${cleanText(x.name)} runs in this role's folder under another name: hand over via launcher`,
-        );
-      }
+    for (const x of misnamed) {
+      if (x.claim !== e.role) continue;
+      const name = cleanText(x.name).replaceAll(/[\r\n]+/g, " ");
+      list.push(
+        `session ${name} runs in this role's folder under another name: hand over via launcher`,
+      );
     }
     out.set(e.role, list);
   }
@@ -653,6 +656,8 @@ async function cmdRoles(c: Ctx, args: readonly string[]): Promise<number> {
       const name = l.sessions.find((s) => !s.includes("*")) ?? l.role;
       c.d.out(`${l.role}: ${l.queued} queued, no live session (start one named ${name})${where}`);
     }
+    for (const problem of l.problems)
+      c.d.out(`  - ${cleanText(problem).replaceAll(/[\r\n]+/g, " ")}`);
   }
   if (out.length === 0 && !p.flags.has("json")) c.d.out("no roles yet");
   return 0;

@@ -256,11 +256,18 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
   };
 }
 
-/** No folder is claimed by two roles: a session in it would get two roles' guards and warnings. */
+/**
+ * No folder is claimed by two roles of one profile (a role without a profile is in every profile),
+ * so a session is claimed by one role at most.
+ */
 function checkClaims(cfg: RolesConfig): void {
   const claims = cfg.roles.filter((e) => e.claimFolder);
+  const overlap = (a: RoleEntry, b: RoleEntry) =>
+    a.profile === null || b.profile === null || a.profile === b.profile;
   for (const [i, e] of claims.entries()) {
-    const other = claims.slice(0, i).find((o) => sameFolder(o.folder ?? "", e.folder ?? ""));
+    const other = claims
+      .slice(0, i)
+      .find((o) => overlap(o, e) && sameFolder(o.folder ?? "", e.folder ?? ""));
     if (other !== undefined) {
       throw new RolesConfigError(
         `"${e.role}": folder ${e.folder} is already claimed by "${other.role}"`,

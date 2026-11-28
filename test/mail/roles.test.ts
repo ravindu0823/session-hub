@@ -384,4 +384,23 @@ describe("claimFolder: a role that claims its start folder", () => {
       expect(() => parseRolesConfig(JSON.stringify({ roles }))).toThrow(RolesConfigError);
     }
   });
+
+  test("two roles may claim one folder in different profiles; overlapping profiles are refused", () => {
+    const two = parseRolesConfig(
+      JSON.stringify({
+        roles: [
+          { role: "a", profile: "work", folder: "C:\\x", claimFolder: true },
+          { role: "b", profile: "home", folder: "c:/X/", claimFolder: true },
+        ],
+      }),
+    );
+    const s = { name: "x-1", cwd: "C:\\x", kind: "interactive" };
+    expect(folderClaimOf(two, { ...s, profile: "work" })?.role).toBe("a");
+    expect(folderClaimOf(two, { ...s, profile: "home" })?.role).toBe("b");
+    const anyProfile = [
+      { role: "a", folder: "C:\\x", claimFolder: true },
+      { role: "b", profile: "home", folder: "C:\\x", claimFolder: true },
+    ];
+    expect(() => parseRolesConfig(JSON.stringify({ roles: anyProfile }))).toThrow(RolesConfigError);
+  });
 });

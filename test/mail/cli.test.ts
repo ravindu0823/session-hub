@@ -471,6 +471,21 @@ describe("hub roles", () => {
       ],
     });
   });
+
+  test("text output prints each problem under its role, control characters and line breaks folded", async () => {
+    roles = JSON.stringify({
+      roles: [{ role: "beta", profile: "home", folder: "C:/home/me", claimFolder: true }],
+    });
+    open().upsertSession(
+      session("s-plain", { name: "me\u001b[31m\n26", profile: "home", cwd: "C:/home/me" }),
+    );
+    const out = (await run("roles", [], {})).out;
+    const i = out.findIndex((l) => l.startsWith("beta:"));
+    expect(out[i]).toContain("(1 problem)");
+    expect(out[i + 1]).toMatch(/^ {2}- session me.*26 runs in this role's folder/);
+    expect(out.join("\n")).not.toContain("\u001b");
+    expect(out[i + 1]).not.toContain("\n");
+  });
 });
 
 describe("review fixes", () => {

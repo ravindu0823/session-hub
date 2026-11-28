@@ -110,8 +110,12 @@ async function runHook(d: GuardDeps): Promise<number> {
       if (guard === null || (off.get(role) ?? 0) > d.now()) continue;
       const reason = blockReason(guard, call);
       if (reason === null) continue;
+      const byClaim =
+        "role" in r && r.role === role
+          ? ""
+          : ` (this session started in the folder role ${role} claims; start ${role} through the launcher)`;
       d.err(
-        `hub guard: blocked for role ${role}: ${reason}. ` +
+        `hub guard: blocked for role ${role}: ${reason}${byClaim}. ` +
           "If the owner wants it done here anyway, ask the owner; do not work around this block.",
       );
       return 2;
@@ -151,7 +155,8 @@ export async function runGuardCli(args: readonly string[], d: GuardDeps): Promis
       const state = until > d.now() ? `PAUSED until ${timeOf(until)} UTC` : "ON";
       d.out(
         `${r.role}: ${state} (${g.denyTools.length} tools, ${g.denyAgents.length} agent types, ` +
-          `${g.writeOnlyUnder.length === 0 ? "writes anywhere" : `writes only under ${g.writeOnlyUnder.join(", ")}`})`,
+          `${g.writeOnlyUnder.length === 0 ? "writes anywhere" : `writes only under ${g.writeOnlyUnder.join(", ")}`}` +
+          `${r.claimFolder && r.folder !== null ? `; claims ${r.folder}` : ""})`,
       );
     }
     if (guarded.length === 0) d.out("no role has a guard policy");
