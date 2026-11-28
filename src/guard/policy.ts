@@ -37,6 +37,12 @@ function folderKey(p: string): string {
     .toLowerCase();
 }
 
+/** True when `a` and `b` are the same absolute folder (case, slashes and a trailing separator aside). */
+export function sameFolder(a: string, b: string): boolean {
+  if (!win32.isAbsolute(a) || !win32.isAbsolute(b) || /^[\\/](?![\\/])/.test(a)) return false;
+  return folderKey(a) === folderKey(b);
+}
+
 /** True when `path` is an absolute path inside (or equal to) one of `folders`. */
 export function insideAny(path: string, folders: readonly string[]): boolean {
   if (!win32.isAbsolute(path) || /^[\\/](?![\\/])/.test(path)) return false; // "\x" has no drive

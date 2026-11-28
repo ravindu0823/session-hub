@@ -1,4 +1,4 @@
-import { isRoleName, parseRolesConfig, roleOfSession } from "../mail/roles.ts";
+import { folderClaimOf, isRoleName, parseRolesConfig, roleOfSession } from "../mail/roles.ts";
 import { insideClaudeCode } from "../mail/service.ts";
 import type { Store } from "../store/db.ts";
 import { blockReason, type GuardCall } from "./policy.ts";
@@ -98,18 +98,25 @@ async function runHook(d: GuardDeps): Promise<number> {
     if (store === null) return 0;
     const s = store.getSession(call.sid);
     if (s === null) return 0;
+    // The session's own role, then the role that claims the folder it started in: a session in
+    // a claimed folder is guarded whatever name it runs under (both guards apply).
     const r = roleOfSession(cfg, s);
-    if ("error" in r) return 0;
-    const guard = cfg.roles.find((e) => e.role === r.role)?.guard ?? null;
-    if (guard === null) return 0;
-    if ((readOff(d).get(r.role) ?? 0) > d.now()) return 0;
-    const reason = blockReason(guard, call);
-    if (reason === null) return 0;
-    d.err(
-      `hub guard: blocked for role ${r.role}: ${reason}. ` +
-        "If the owner wants it done here anyway, ask the owner; do not work around this block.",
-    );
-    return 2;
+    const names = new Set<string>("role" in r ? [r.role] : []);
+    const claim = folderClaimOf(cfg, s);
+    if (claim !== null) names.add(claim.role);
+    const off = readOff(d);
+    for (const role of names) {
+      const guard = cfg.roles.find((e) => e.role === role)?.guard ?? null;
+      if (guard === null || (off.get(role) ?? 0) > d.now()) continue;
+      const reason = blockReason(guard, call);
+      if (reason === null) continue;
+      d.err(
+        `hub guard: blocked for role ${role}: ${reason}. ` +
+          "If the owner wants it done here anyway, ask the owner; do not work around this block.",
+      );
+      return 2;
+    }
+    return 0;
   } catch (e) {
     d.err(`hub guard: skipped (${e instanceof Error ? e.name : "unknown"})`);
     return 0;

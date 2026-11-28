@@ -54,6 +54,7 @@ const NO_CATALOGUE = {
   telegramChats: [],
   questionPrefix: null,
   guard: null,
+  claimFolder: false,
   problems: [],
 };
 
@@ -449,6 +450,26 @@ describe("hub roles", () => {
     ]);
     const human = (await run("roles", [], {}, { exists: (p) => present.has(p) })).out.join("\n");
     expect(human).toContain("beta: 0 queued, live: beta [profile home] (2 problems)");
+  });
+  test("flags a live interactive session in a claimed folder under another name", async () => {
+    roles = JSON.stringify({
+      roles: [{ role: "beta", profile: "home", folder: "C:/home/me", claimFolder: true }],
+    });
+    const s = open();
+    s.upsertSession(session("s-plain", { name: "me-26", profile: "home", cwd: "C:/home/me" }));
+    s.upsertSession(
+      session("s-job", { name: "job", profile: "home", cwd: "C:/home/me", kind: "background" }),
+    );
+    s.upsertSession(
+      session("s-old", { name: "me-25", profile: "home", cwd: "C:/home/me", endedAt: 5 }),
+    );
+    const rows = (await run("roles", ["--json"], {})).out.map((l) => json(l));
+    expect(rows.find((x) => x.role === "beta")).toMatchObject({
+      claimFolder: true,
+      problems: [
+        "session me-26 runs in this role's folder under another name: hand over via launcher",
+      ],
+    });
   });
 });
 
@@ -1010,6 +1031,26 @@ describe("hub mail statusline", () => {
     statusInput("s-beta");
     expect(await run("mail", ["statusline"], {}, { openStore: () => null })).toEqual(silent);
     open().upsertSession(session("s-beta", { name: "beta", profile: "home", endedAt: 5000 }));
+    expect(await run("mail", ["statusline"], {})).toEqual(silent);
+  });
+
+  test("a session in a claimed folder under another name is warned to hand over", async () => {
+    roles = JSON.stringify({
+      roles: [{ role: "beta", profile: "home", folder: "C:/home/me", claimFolder: true }],
+    });
+    open().upsertSession(session("s-plain", { name: "me-26", profile: "home", cwd: "C:/home/me" }));
+    statusInput("s-plain");
+    expect(await run("mail", ["statusline"], {})).toEqual({
+      code: 0,
+      out: ["\u26A0 not beta: hand over via launcher"],
+      err: [],
+    });
+    rawMail("me-26");
+    expect((await run("mail", ["statusline"], {})).out).toEqual([
+      "\u26A0 not beta: hand over via launcher  \u2709 1",
+    ]);
+    open().upsertSession(session("s-beta", { name: "beta", profile: "home", cwd: "C:/home/me" }));
+    statusInput("s-beta");
     expect(await run("mail", ["statusline"], {})).toEqual(silent);
   });
 

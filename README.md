@@ -381,7 +381,12 @@ Names are exact or end in `*` (a prefix). `denyAgents` applies to the Agent tool
 `general-purpose`); a skill that runs in its own subagent goes through the `Skill` tool instead, so name `Skill` in
 `denyTools` (and in the matcher) when that matters. `writeOnlyUnder` limits Edit, Write, MultiEdit and NotebookEdit
 (each by its own path field); paths are compared as text, so a junction inside an allowed folder leads out of it.
-Without `sessions`, a second session named `lead-2` is its own role and is not guarded. `hub guard` is the PreToolUse
+Without `sessions`, a second session named `lead-2` is its own role and is not guarded. With `"claimFolder": true` and
+a `folder`, the role also claims that folder: an interactive session started exactly there (not in a subfolder, and
+never a background session) gets the role's guard whatever name it runs under, beside its own role's guard. Its mail
+role does not change. `hub roles` lists it as a problem of the claiming role and its status line shows
+`⚠ not lead: hand over via launcher`, so a session started without its role name is noticed. At most one role claims a
+folder. `hub guard` is the PreToolUse
 hook that applies it: a denied call is blocked (exit 2) with the reason, which the session sees. Sessions of roles
 without a policy are never affected, and when no role has a policy the hook does not even open the index. Any problem
 (no index, an unknown session, bad input) lets the call through: the guard is a guard rail, not a sandbox, and it does

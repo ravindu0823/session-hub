@@ -249,6 +249,56 @@ describe("hub guard: review fixes", () => {
   });
 });
 
+describe("hub guard: a role that claims its folder (claimFolder)", () => {
+  function place(id: string, name: string, cwd: string, kind = "interactive"): void {
+    const s = Store.open(dbPath);
+    opened.push(s);
+    s.upsertSession({ ...session(id, name), cwd, kind });
+  }
+  beforeEach(() => {
+    roles = JSON.stringify({
+      roles: [
+        { role: "lead", profile: "work", folder: "C:\\home\\me", claimFolder: true, guard: POLICY },
+        { role: "dev", guard: { denyTools: ["Bash"] } },
+      ],
+    });
+  });
+
+  test("an unnamed interactive session in the claimed folder gets the role's guard", async () => {
+    place("s-plain", "me-26", "C:\\home\\me");
+    hook("s-plain", "mcp__ops-live__deploy");
+    const r = await guard();
+    expect(r.code).toBe(2);
+    expect(r.err.join("")).toContain("blocked for role lead");
+    hook("s-plain", "Read", { file_path: "C:\\x" });
+    expect((await guard()).code).toBe(0);
+  });
+
+  test("background sessions, subfolders and other folders are not guarded by the claim", async () => {
+    place("s-bg", "job", "C:\\home\\me", "background");
+    place("s-sub", "me-27", "C:\\home\\me\\proj");
+    for (const sid of ["s-bg", "s-sub", "s-dev"]) {
+      hook(sid, "mcp__ops-live__deploy");
+      expect((await guard()).code).toBe(0);
+    }
+  });
+
+  test("a session with its own guarded role in the folder gets both guards", async () => {
+    place("s-dev2", "dev", "C:\\home\\me");
+    hook("s-dev2", "Bash");
+    expect((await guard()).err.join("")).toContain("blocked for role dev");
+    hook("s-dev2", "mcp__ops-live__deploy");
+    expect((await guard()).err.join("")).toContain("blocked for role lead");
+  });
+
+  test("the owner's pause of the role also pauses the claim", async () => {
+    place("s-plain", "me-26", "C:\\home\\me");
+    offFile = JSON.stringify({ lead: clock + 60_000 });
+    hook("s-plain", "mcp__ops-live__deploy");
+    expect((await guard()).code).toBe(0);
+  });
+});
+
 describe("hub guard status, off and on", () => {
   test("status lists policies and pauses", async () => {
     let r = await guard(["status"]);
