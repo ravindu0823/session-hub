@@ -221,6 +221,7 @@ function printMailText(d: MailCliDeps, m: MailRow): void {
   );
   if (m.evidence !== null) d.out(`  evidence: ${cleanText(m.evidence)}`);
   for (const line of cleanText(m.body).split("\n")) d.out(`  ${line}`);
+  d.out(`  notice: ${notice(m)}`);
   d.out("");
 }
 
