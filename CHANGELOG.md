@@ -11,6 +11,9 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Added
 
+- `hub sessions last [--json]`: per role in `roles.json`, its live session or the last ended interactive session to
+  resume. `scripts/launcher/restore-sessions.ps1` prints (or, for the roles named with `-Role`, runs) one launcher
+  call per dead role that resumes it, never touching a live role. (#ISSUE)
 - `hub guard`: a PreToolUse hook command that applies an optional per-role tool policy from `roles.json` (tools and
   agent types to block, folders writes are limited to, a reason); roles without a policy are never affected, and every
   problem lets the call through. The owner pauses a policy with `hub guard off` from outside Claude Code. (#47)
