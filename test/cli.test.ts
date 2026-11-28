@@ -573,6 +573,17 @@ describe("relay-guard", () => {
     expect(await runCli(["relay-guard"], d)).toBe(2);
     expect(err.at(-1)).toBe("relay guard: stdin closed");
   });
+
+  test("a failing stderr while reporting a guard error still blocks", async () => {
+    const d = makeDeps();
+    d.runRelayGuard = async () => {
+      throw new Error("stdin closed");
+    };
+    d.err = () => {
+      throw new Error("stderr closed");
+    };
+    expect(await runCli(["relay-guard"], d)).toBe(2);
+  });
 });
 
 describe("mail commands", () => {
