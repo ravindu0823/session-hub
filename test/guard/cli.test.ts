@@ -169,9 +169,13 @@ describe("hub guard as a PreToolUse hook", () => {
     expect((await guard()).code).toBe(0);
     hook("s-lead", "mcp__ops-live__deploy");
     expect((await guard([], {}, { openStore: () => null })).code).toBe(0);
-    roles = "{";
+    roles = "{"; // with no last good copy there are no roles: open, with one line in the session
     const r = await guard();
-    expect(r).toEqual({ code: 0, out: [], err: ["hub guard: skipped (RolesConfigError)"] });
+    expect(r).toEqual({
+      code: 0,
+      out: [],
+      err: ["hub guard: roles.json invalid and no last good copy: no guard applies"],
+    });
   });
 
   test("an owner pause lets calls through until it ends", async () => {
@@ -246,6 +250,48 @@ describe("hub guard: review fixes", () => {
       roles: [{ role: "lead", sessions: ["lead", "lead-*"], guard: POLICY }],
     });
     expect((await guard()).code).toBe(2);
+  });
+});
+
+describe("hub guard: an invalid roles.json", () => {
+  test("uses the last good copy, so a bad edit never switches a guard off", async () => {
+    const good = roles ?? "";
+    roles = "{ broken";
+    hook("s-lead", "mcp__ops-live__deploy");
+    expect(
+      (await guard([], {}, { readRolesLastGood: () => ({ text: good, savedAt: null }) })).code,
+    ).toBe(2);
+    expect((await guard([], {}, { readRolesLastGood: () => null })).code).toBe(0); // no copy: open
+  });
+
+  test("status says which roles file is in use", async () => {
+    const good = roles ?? "";
+    roles = "{ broken";
+    const r = await guard(
+      ["status"],
+      {},
+      { readRolesLastGood: () => ({ text: good, savedAt: null }) },
+    );
+    expect(r.out[0]).toBe(
+      "⚠ roles.json invalid (roles.json: not valid JSON): using the last good copy",
+    );
+    expect(r.out.join("\n")).toContain("lead: ON");
+    const none = await guard(["status"], {}, { readRolesLastGood: () => null });
+    expect(none.out[0]).toBe(
+      "⚠ roles.json invalid (roles.json: not valid JSON): no last good copy, no guard applies",
+    );
+  });
+
+  test("the owner can still pause a policy that comes from the last good copy", async () => {
+    const good = roles ?? "";
+    roles = "{ broken";
+    const copy = { readRolesLastGood: () => ({ text: good, savedAt: null }) };
+    expect((await guard(["off", "--role", "lead", "--minutes", "30"], {}, copy)).code).toBe(0);
+    hook("s-lead", "mcp__ops-live__deploy");
+    expect((await guard([], {}, copy)).code).toBe(0);
+    const ghost = await guard(["off", "--role", "ghost", "--minutes", "30"], {}, copy);
+    expect(ghost.code).toBe(1);
+    expect(ghost.err[0]).toContain("has no guard policy");
   });
 });
 

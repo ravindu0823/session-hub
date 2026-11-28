@@ -1,14 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
+  COPY_DROP_AFTER_MISSES,
   DEFAULT_ACK_TIMEOUT_MS,
   DEFAULT_EXPIRY_MS,
   isRoleName,
   knownRoles,
+  loadRoles,
   matchesSessionPattern,
   parseRolesConfig,
   RolesConfigError,
+  readRoles,
   roleOfSession,
   rolesLoader,
+  rolesWarning,
 } from "../../src/mail/roles";
 
 describe("isRoleName", () => {
@@ -319,5 +323,174 @@ describe("rolesLoader", () => {
     text = "[]";
     load();
     expect(warnings).toEqual(["roles_invalid", "roles_invalid"]);
+  });
+
+  /** An in-memory last good copy that counts writes and removals. */
+  function memCopy(initial: string | null = null) {
+    const c = {
+      text: initial,
+      writes: 0,
+      removes: 0,
+      failWrites: false,
+      copy: {
+        read: () => (c.text === null ? null : { text: c.text, savedAt: 5 }),
+        write: (t: string) => {
+          if (c.failWrites) throw new Error("EACCES");
+          c.text = t;
+          c.writes++;
+        },
+        remove: () => {
+          c.text = null;
+          c.removes++;
+        },
+      },
+    };
+    return c;
+  }
+
+  test("keeps the last valid text as the last good copy, written only when it changes", () => {
+    let text: string | null = JSON.stringify({ roles: [{ role: "web" }] });
+    const m = memCopy();
+    const load = rolesLoader(
+      () => text,
+      () => {},
+      m.copy,
+    );
+    load();
+    load();
+    expect(m.text).toBe(text);
+    expect(m.writes).toBe(1);
+    text = "{ broken";
+    expect(load().roles.map((r) => r.role)).toEqual(["web"]); // the last good copy, not the defaults
+    expect(m.text).toBe(JSON.stringify({ roles: [{ role: "web" }] })); // never overwritten by bad text
+    text = null; // no file: no roles, and the copy is kept for now (an editor may be saving)
+    expect(load().roles).toEqual([]);
+    expect(m.writes).toBe(1);
+    expect(m.removes).toBe(0);
+  });
+
+  test("a restarted daemon does not rewrite a copy that already matches", () => {
+    const text = JSON.stringify({ roles: [{ role: "web" }] });
+    const m = memCopy(text);
+    rolesLoader(
+      () => text,
+      () => {},
+      m.copy,
+    )();
+    expect(m.writes).toBe(0);
+  });
+
+  test("the copy is deleted once roles.json stays missing, so a later typo cannot revive old roles", () => {
+    let text: string | null = JSON.stringify({ roles: [{ role: "web" }] });
+    const m = memCopy();
+    const load = rolesLoader(
+      () => text,
+      () => {},
+      m.copy,
+    );
+    load();
+    text = null;
+    for (let i = 1; i < COPY_DROP_AFTER_MISSES; i++) load();
+    expect(m.removes).toBe(0);
+    text = JSON.stringify({ roles: [{ role: "web" }] }); // back before the limit: misses reset
+    load();
+    text = null;
+    for (let i = 1; i < COPY_DROP_AFTER_MISSES; i++) load();
+    expect(m.removes).toBe(0);
+    load();
+    expect(m.removes).toBe(1);
+    expect(m.text).toBeNull();
+    text = "{ broken";
+    expect(load().roles).toEqual([]); // no copy any more: no roles
+    text = JSON.stringify({ roles: [{ role: "api" }] });
+    load();
+    expect(m.text).toBe(text); // a new valid file is kept again
+  });
+
+  test("a failed copy write keeps the live roles, warns once and is retried", () => {
+    const warnings: string[] = [];
+    let text = JSON.stringify({ roles: [{ role: "web" }] });
+    const m = memCopy();
+    m.failWrites = true;
+    const load = rolesLoader(
+      () => text,
+      (w) => warnings.push(w),
+      m.copy,
+    );
+    expect(load().roles.map((r) => r.role)).toEqual(["web"]);
+    expect(load().roles.map((r) => r.role)).toEqual(["web"]);
+    expect(warnings).toEqual(["roles_copy_failed"]);
+    m.failWrites = false;
+    load();
+    expect(m.text).toBe(text);
+    text = JSON.stringify({ roles: [{ role: "web" }, { role: "api" }] });
+    m.failWrites = true;
+    load();
+    expect(warnings).toEqual(["roles_copy_failed", "roles_copy_failed"]);
+  });
+});
+
+describe("loadRoles: the live file, else the last good copy", () => {
+  const good = JSON.stringify({ roles: [{ role: "lead", guard: { denyTools: ["X"] } }] });
+  const older = JSON.stringify({ roles: [{ role: "lead" }, { role: "old" }] });
+
+  test("a valid live file (or none) is used as is", () => {
+    expect(loadRoles(good, () => ({ text: older, savedAt: null }))).toMatchObject({
+      source: "live",
+      error: null,
+    });
+    expect(loadRoles(null, () => ({ text: older, savedAt: null }))).toMatchObject({
+      source: "live",
+      error: null,
+    });
+    expect(loadRoles(null, () => ({ text: older, savedAt: null })).cfg.roles).toEqual([]);
+  });
+
+  test("an invalid live file falls back to the last good copy and says why", () => {
+    const r = loadRoles("{ broken", () => ({ text: good, savedAt: 7 }));
+    expect(r.copySavedAt).toBe(7);
+    expect(r.source).toBe("last-good");
+    expect(r.cfg.roles.map((e) => e.role)).toEqual(["lead"]);
+    expect(r.error).toBe("roles.json: not valid JSON");
+  });
+
+  test("with no usable copy (missing, invalid, unreadable) there are no roles and the error stays", () => {
+    for (const copy of [
+      () => null,
+      () => ({ text: "[]", savedAt: null }),
+      () => {
+        throw new Error("EACCES");
+      },
+    ]) {
+      const r = loadRoles("{ broken", copy);
+      expect(r.source).toBe("none");
+      expect(r.cfg.roles).toEqual([]);
+      expect(r.error).toBe("roles.json: not valid JSON");
+    }
+  });
+
+  test("readRoles: a live file that cannot be read counts as invalid", () => {
+    const r = readRoles(
+      () => {
+        throw new Error("EBUSY");
+      },
+      () => ({ text: good, savedAt: null }),
+    );
+    expect(r).toMatchObject({ source: "last-good", error: "roles.json: unreadable" });
+  });
+
+  test("the warning gives the copy's age and caps a long error", () => {
+    const at = Date.UTC(2026, 10, 28, 9, 15);
+    expect(rolesWarning(loadRoles("{", () => ({ text: good, savedAt: at })))).toBe(
+      "roles.json invalid (roles.json: not valid JSON): using the last good copy saved 2026-11-28 09:15 UTC",
+    );
+    expect(rolesWarning(loadRoles("{", () => ({ text: good, savedAt: null })))).toBe(
+      "roles.json invalid (roles.json: not valid JSON): using the last good copy",
+    );
+    expect(rolesWarning(loadRoles(good, () => null))).toBeNull();
+    const long = JSON.stringify({ roles: [{ role: `X${"y".repeat(5_000)}` }] });
+    const w = rolesWarning(loadRoles(long, () => null)) ?? "";
+    expect(w.length).toBeLessThan(300);
+    expect(w).toContain('"Xyyy');
   });
 });

@@ -1,4 +1,10 @@
-import { isRoleName, parseRolesConfig, roleOfSession } from "../mail/roles.ts";
+import {
+  isRoleName,
+  type LastGoodText,
+  roleOfSession,
+  rolesOf,
+  rolesWarning,
+} from "../mail/roles.ts";
 import { insideClaudeCode } from "../mail/service.ts";
 import type { Store } from "../store/db.ts";
 import { blockReason, type GuardCall } from "./policy.ts";
@@ -7,6 +13,8 @@ import { blockReason, type GuardCall } from "./policy.ts";
 export interface GuardDeps {
   openStore(): Store | null;
   readRoles(): string | null;
+  /** The last valid roles.json the daemon kept, or null when there is none. */
+  readRolesLastGood?(): LastGoodText | null;
   env: Record<string, string | undefined>;
   now(): number;
   out(line: string): void;
@@ -92,7 +100,13 @@ async function runHook(d: GuardDeps): Promise<number> {
   try {
     const call = readCall(await d.readInput("-"));
     if (call === null) return 0;
-    const cfg = parseRolesConfig(d.readRoles());
+    const loaded = rolesOf(d);
+    if (loaded.source === "none") {
+      // Still fail open, but leave a trace in the session: every policy is off until it is fixed.
+      d.err("hub guard: roles.json invalid and no last good copy: no guard applies");
+      return 0;
+    }
+    const cfg = loaded.cfg;
     if (!cfg.roles.some((r) => r.guard !== null)) return 0; // no policy anywhere: no index read
     store = d.openStore();
     if (store === null) return 0;
@@ -134,7 +148,10 @@ export async function runGuardCli(args: readonly string[], d: GuardDeps): Promis
     return 0;
   }
   if (sub === "status" && rest.length === 0) {
-    const cfg = parseRolesConfig(d.readRoles());
+    const loaded = rolesOf(d);
+    const warning = rolesWarning(loaded);
+    if (warning !== null) d.out(`⚠ ${warning}`);
+    const cfg = loaded.cfg;
     const off = readOff(d);
     const guarded = cfg.roles.filter((r) => r.guard !== null);
     for (const r of guarded) {
@@ -164,10 +181,7 @@ export async function runGuardCli(args: readonly string[], d: GuardDeps): Promis
     return 1;
   }
   if (d.writeGuardOff === undefined) return 1;
-  if (
-    isOff &&
-    !parseRolesConfig(d.readRoles()).roles.some((e) => e.role === role && e.guard !== null)
-  ) {
+  if (isOff && !rolesOf(d).cfg.roles.some((e) => e.role === role && e.guard !== null)) {
     d.err(`hub guard: refused: role ${role} has no guard policy in roles.json`);
     return 1;
   }

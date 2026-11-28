@@ -386,6 +386,87 @@ describe("hub ask, answer, decisions", () => {
   });
 });
 
+describe("hub roles: an invalid roles.json and hub roles check", () => {
+  test("hub roles warns first and lists the last good copy's roles", async () => {
+    const good = roles ?? "";
+    roles = "{ broken";
+    const r = await run(
+      "roles",
+      [],
+      {},
+      { readRolesLastGood: () => ({ text: good, savedAt: null }) },
+    );
+    expect(r.code).toBe(0);
+    expect(r.out[0]).toBe(
+      "⚠ roles.json invalid (roles.json: not valid JSON): using the last good copy",
+    );
+    expect(r.out.join("\n")).toContain("alpha: 0 queued");
+    const json = await run(
+      "roles",
+      ["--json"],
+      {},
+      { readRolesLastGood: () => ({ text: good, savedAt: null }) },
+    );
+    expect(json.out.join("\n")).not.toContain("⚠");
+    expect(json.err).toEqual([
+      "hub roles: roles.json invalid (roles.json: not valid JSON): using the last good copy",
+    ]);
+  });
+
+  test("hub roles check validates a file before it replaces roles.json", async () => {
+    files.set("new.json", JSON.stringify({ roles: [{ role: "web" }, { role: "api" }] }));
+    expect(await run("roles", ["check", "--file", "new.json"], {})).toEqual({
+      code: 0,
+      out: ["valid: 2 roles"],
+      err: [],
+    });
+    files.set(
+      "bad.json",
+      JSON.stringify({
+        roles: [
+          { role: "web", questionPrefix: "X" },
+          { role: "api", questionPrefix: "X" },
+        ],
+      }),
+    );
+    const bad = await run("roles", ["check", "--file", "bad.json"], {});
+    expect(bad.code).toBe(1);
+    expect(bad.err[0]).toContain('question prefix X is already used by role "web"');
+    expect((await run("roles", ["check"], {})).out).toEqual(["valid: 2 roles"]); // the live file
+    roles = "{";
+    expect((await run("roles", ["check"], {})).code).toBe(1);
+    expect((await run("roles", ["check", "--file", "missing.json"], {})).code).toBe(1);
+  });
+
+  test("hub roles check names the checked file and never prints its content", async () => {
+    files.set("notjson.txt", "secret-looking-text {");
+    files.set("empty.json", "");
+    files.set("-", JSON.stringify({ roles: [{ role: "web" }] }));
+    const bad = await run("roles", ["check", "--file", "notjson.txt"], {});
+    expect(bad).toEqual({
+      code: 1,
+      out: [],
+      err: ["hub roles check: notjson.txt: not valid JSON"],
+    });
+    expect((await run("roles", ["check", "--file", "empty.json"], {})).err).toEqual([
+      "hub roles check: empty.json: not valid JSON",
+    ]);
+    expect(await run("roles", ["check", "--file", "-"], {})).toEqual({
+      code: 0,
+      out: ["valid: 1 role"],
+      err: [],
+    });
+    expect((await run("roles", ["check", "--file", "nope.json"], {})).err).toEqual([
+      "hub roles check: cannot read nope.json",
+    ]);
+    roles = null;
+    expect((await run("roles", ["check"], {})).err).toEqual([
+      "hub roles check: roles.json does not exist",
+    ]);
+    expect((await run("roles", ["check", "--json"], {})).code).toBe(2);
+  });
+});
+
 describe("hub roles", () => {
   test("lists roles with their live sessions and queued mail", async () => {
     open().markEnded("s-beta", 5);
@@ -577,9 +658,13 @@ describe("help", () => {
 });
 
 describe("setup errors", () => {
-  test("a missing hub.db or a bad roles.json exits 1", async () => {
+  test("a missing hub.db exits 1; a bad roles.json with no last good copy is a warning", async () => {
     roles = "{";
-    expect((await run("roles", [], {})).code).toBe(1);
+    const bad = await run("roles", [], {});
+    expect(bad.code).toBe(0);
+    expect(bad.out[0]).toBe(
+      "⚠ roles.json invalid (roles.json: not valid JSON): no last good copy, no guard applies",
+    );
     roles = null;
     const r = await run("roles", [], {}, { openStore: () => null });
     expect(r.code).toBe(1);
@@ -800,6 +885,22 @@ describe("hub mail hook: review fixes", () => {
     expect(t.length).toBeLessThan(1_000);
   });
 
+  test("with roles.json invalid, the last good copy decides the role, so mail is still named", async () => {
+    open().upsertSession(session("s-beta2", { name: "beta-2", profile: "home" }));
+    rawMail("alpha");
+    const copy = JSON.stringify({ roles: [{ role: "beta", sessions: ["beta", "beta-*"] }] });
+    roles = "{ broken";
+    hookInput("UserPromptSubmit", "s-beta2");
+    const env = { CLAUDE_CODE_SESSION_ID: "s-beta2", CLAUDECODE: "1" };
+    expect((await run("mail", ["hook"], env)).out).toEqual([]); // no copy: beta-2 is its own role
+    const t = text(
+      await run("mail", ["hook"], env, {
+        readRolesLastGood: () => ({ text: copy, savedAt: null }),
+      }),
+    );
+    expect(t).toContain("Session Hub mail for role beta: 1 open");
+  });
+
   test("a kind outside the known kinds is not shown either", async () => {
     rawMail("alpha");
     const raw = new Database(dbPath, { strict: true });
@@ -917,11 +1018,9 @@ describe("hub mail hook: review fixes", () => {
     expect(r.code).toBe(0);
     expect(r.out).toEqual([]);
     expect(r.err).toEqual(["hub mail hook: skipped (IndexOutdated)"]);
-    roles = "{";
+    roles = "{"; // no longer a failure: the last good copy, else no roles (shown by the status line)
     const bad = await run("mail", ["hook"], BETA);
-    expect(bad.code).toBe(0);
-    expect(bad.out).toEqual([]);
-    expect(bad.err).toEqual(["hub mail hook: skipped (RolesConfigError)"]);
+    expect(bad).toEqual({ code: 0, out: [], err: [] });
   });
 
   test("only `hub mail hook` with no other argument is the hook", async () => {
@@ -1013,11 +1112,38 @@ describe("hub mail statusline", () => {
     expect(await run("mail", ["statusline"], {})).toEqual(silent);
   });
 
-  test("a bad roles.json or a failing index writes one stderr line with the class only", async () => {
+  test("a bad roles.json is shown: the last good copy in use, or no roles at all", async () => {
     rawMail();
     statusInput("s-beta");
+    const good = roles ?? "";
     roles = "{ not json";
-    const r = await run("mail", ["statusline"], {});
+    const withCopy = await run(
+      "mail",
+      ["statusline"],
+      {},
+      { readRolesLastGood: () => ({ text: good, savedAt: null }) },
+    );
+    expect(withCopy).toEqual({
+      code: 0,
+      out: ["⚠ roles.json invalid: last good copy in use  ✉ 1"],
+      err: [],
+    });
+    const none = await run("mail", ["statusline"], {}, { readRolesLastGood: () => null });
+    expect(none.out).toEqual(["⚠ roles.json invalid: no roles in use  ✉ 1"]);
+  });
+
+  test("a failing index writes one stderr line with the class only", async () => {
+    statusInput("s-beta");
+    const r = await run(
+      "mail",
+      ["statusline"],
+      {},
+      {
+        openStore: () => {
+          throw new Error("SQLITE_BUSY");
+        },
+      },
+    );
     expect(r.code).toBe(0);
     expect(r.out).toEqual([]);
     expect(r.err).toHaveLength(1);
@@ -1329,27 +1455,60 @@ describe("hub mail wait (asyncRewake doorbell)", () => {
     }
   });
 
+  /** An index that cannot be opened (a busy or locked file) while `failing()` is true. */
+  const flakyStore = (failing: () => boolean) => ({
+    openStore: () => {
+      if (failing()) {
+        const e = new Error("database is locked");
+        e.name = "SQLiteError";
+        throw e;
+      }
+      return Store.open(dbPath, { create: false });
+    },
+  });
+
   test("a lasting failure: one stderr line with the class, exit 0, lease ended", async () => {
     hookInput("Stop", "s-beta");
-    roles = "{";
-    const r = await wait();
+    const r = await wait(
+      () => {},
+      ["wait"],
+      flakyStore(() => true),
+    );
     expect(r).toMatchObject({
       code: 0,
       out: [],
-      err: ["hub mail wait: skipped (RolesConfigError)"],
+      err: ["hub mail wait: skipped (SQLiteError)"],
     });
     expect(r.sleeps).toBe(2);
     expect(holder()).toEqual([]);
   });
 
-  test("a passing failure (roles.json read mid-write) does not end the waiter", async () => {
+  test("a passing failure (a busy index) does not end the waiter", async () => {
     hookInput("Stop", "s-beta");
-    const good = roles;
+    let failing = true;
+    const r = await wait(
+      (n) => {
+        if (n === 1) failing = false;
+        if (n === 3) rawMail();
+      },
+      ["wait"],
+      flakyStore(() => failing),
+    );
+    expect(r.code).toBe(2);
+    expect(r.err[0]).toContain("M-000001");
+  });
+
+  test("a bad roles.json does not end the waiter: the last good copy is used", async () => {
+    hookInput("Stop", "s-beta");
+    const good = roles ?? "";
     roles = "{";
-    const r = await wait((n) => {
-      if (n === 1) roles = good;
-      if (n === 3) rawMail();
-    });
+    const r = await wait(
+      (n) => {
+        if (n === 2) rawMail();
+      },
+      ["wait"],
+      { readRolesLastGood: () => ({ text: good, savedAt: null }) },
+    );
     expect(r.code).toBe(2);
     expect(r.err[0]).toContain("M-000001");
   });

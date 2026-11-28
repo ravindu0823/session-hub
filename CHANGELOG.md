@@ -11,6 +11,9 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Added
 
+- An invalid `roles.json` no longer drops every role: the daemon keeps the last valid file as `roles.last-good.json`
+  and every command, hook and the guard use it, with a warning in `hub roles`, on stderr and in the status line.
+  `hub roles check [--file <path>]` validates a file before it replaces `roles.json`. (#ISSUE)
 - `hub guard`: a PreToolUse hook command that applies an optional per-role tool policy from `roles.json` (tools and
   agent types to block, folders writes are limited to, a reason); roles without a policy are never affected, and every
   problem lets the call through. The owner pauses a policy with `hub guard off` from outside Claude Code. (#47)
