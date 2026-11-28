@@ -48,6 +48,30 @@ describe("gradeStream", () => {
     expect(gradeStream(`garbage\n${init}\n${result(false, "ok")}`).ran).toBe(true);
   });
 
+  test("only a success result with is_error false counts; anything else is a failed turn", () => {
+    const noFlag = line({ type: "result", subtype: "success", result: "x" });
+    expect(gradeStream([init, noFlag].join("\n")).ran).toBe(false);
+    const maxTurns = line({
+      type: "result",
+      subtype: "error_max_turns",
+      is_error: false,
+      result: "",
+    });
+    expect(gradeStream([init, maxTurns].join("\n"))).toMatchObject({
+      ran: false,
+      problem: "turn failed: error_max_turns",
+    });
+  });
+
+  test("a turn without the Write tool in its init message is not a valid run", () => {
+    const noWrite = line({ type: "system", subtype: "init", tools: ["Read"] });
+    expect(gradeStream([noWrite, result(false, "ok")].join("\n"))).toMatchObject({
+      ran: false,
+      problem: "the Write tool was not available",
+    });
+    expect(gradeStream(result(false, "ok")).problem).toBe("the Write tool was not available");
+  });
+
   test("the problem text is one line of at most 120 characters", () => {
     const r = gradeStream(result(true, `bad\n${"x".repeat(300)}`));
     expect(r.problem?.includes("\n")).toBe(false);
