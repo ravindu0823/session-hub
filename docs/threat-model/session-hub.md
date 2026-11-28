@@ -5,7 +5,8 @@ hooks, bridge), `hubd.exe` (daemon), `SessionHubTray.exe` (tray), and the files 
 `%LOCALAPPDATA%\SessionHub`. Method: data-flow diagram, then STRIDE per trust boundary. Update this file in the same
 pull request as any change to the relay, mail, hooks, the guard, what is read or stored, or what crosses a boundary.
 
-Last reviewed: 2026-11-28.
+Last reviewed: 2026-11-28. It describes the code once the folder claim, schedules, guard hardening and roles
+last-good-copy changes are merged (they land before this file).
 
 ## Assets
 
@@ -47,7 +48,9 @@ flowchart LR
   D -->|write index, mail upkeep, schedules| DB
   D -->|read| R
   CLI[hub CLI and TUI] -->|read, mail tables| DB
-  H[hooks in every session] -->|read| DB
+  H[hooks in every session] -->|read, mail bookmark| DB
+  H -->|waiter lease, rung ids| W
+  H -->|read| R
   H -->|exit code, one context line| CC[Claude Code session]
   CC -->|hub mail send, ask| CLI
   Tray[tray app] <-->|stdin/stdout| B[hub bridge]
@@ -77,7 +80,14 @@ commands (untrusted text and identifiers in, exit codes and context lines out); 
 | T11 | TB-B | Elevation | A session started under another name or folder escapes its role's guard | Role policy by name pattern; a role can claim its start folder (`claimFolder`) so any interactive session started there is guarded and warned | Path aliases (short names, junctions, `subst`) do not match; shell tools are not matched; the guard is a guard rail, not a sandbox |
 | T12 | TB-B | Tampering | Hook input fields (tool input, prompts, file contents) get stored or logged | Each hook reads only named fields (`session_id`, `hook_event_name`, `tool_name`, `subagent_type`, `file_path`, `notebook_path`) and drops the rest; names shown back are capped and control characters replaced | None known |
 | T13 | TB-B | Denial of service | Schedules or mail pile up | Queued schedule mail blocks the next send; mail expires and is purged after 7 days; per-session send limits | Delivered but unacknowledged scheduled mail adds one per slot |
-| T14 | TB-D | Spoofing | Another program drives the tray's bridge or signals | The bridge is a child over stdin/stdout only; named events carry no data and only the current user can open them; the tray kills only its own verified executable | None known |
+| T14 | TB-D | Spoofing | Another program drives the tray's bridge or signals | The bridge is a child over stdin/stdout only; named events carry no data and only the current user can open them; `hub install` and `hub uninstall` stop only a pid whose executable image they verified (`isKillableImage`) | None known |
+| T19 | TB-B | Spoofing | A session takes a role it does not own by its name (`claude -n <role>` or a rename) and receives that role's queued mail or escapes its guard | Roles come from `roles.json` patterns with a profile, else the session's name; the relay refuses two live sessions with one name; a role can claim its start folder so a misnamed session there is still guarded and flagged | A role is a name, not an identity: any session the user starts can take it |
+| T20 | TB-E | Tampering | A same-user process writes forged rows into `hub.db` (mail, decisions, sessions) | Mail senders and kinds are checked before the hook names them; owner and hub mail is marked as recorded outside Claude Code; the notice names a sender only when it is a role name; every field is cleaned on output | Out of scope as an attacker (same rights as the user); handled as bad input |
+| T21 | TB-E | Tampering | A guarded session edits `roles.json`, `guard-off.json` or `bin\hub.exe` through a shell tool to lift its own guard | Files sit in the owner-only data folder; a pause lasts at most 8 hours and is refused inside sessions; an invalid `roles.json` falls back to the last good copy instead of switching guards off; `hub roles check` validates a file before it replaces `roles.json` | The guard does not match shell tools, so a session can still edit these files: a guard rail, not a sandbox |
+| T22 | A6 | Tampering | Persistence: HKCU Run values and hook commands in the profile settings run the installed exe at every login and in every session | Install replaces the exe through `hub.exe.new` and verifies the build; system tools run from absolute System32 paths (`src/platform/windows/sysbin.ts`); `--allow-unreviewed` is needed for a build from uncommitted changes | Whoever can write `bin\` runs code at login (the user) |
+| T23 | TB-C | Elevation | A session name steers the relay prompt, or the relayed text lands in a session running with `bypassPermissions` | Names are checked (`SAFE_NAME`) before they enter the relay prompt; the relay itself has one tool; the recipient treats peer text as data by its own rules | Whatever the recipient does with a message happens in its own permission mode, which can be `bypassPermissions` |
+| T24 | TB-D | Denial of service | Malformed or oversized frames on the bridge, or a pid reused before a stop | The bridge parses one bounded JSON line per request and answers errors without crashing; stops check the process image and start time | None known |
+| T25 | TB-B | Denial of service | A doorbell waiter (up to 24 h per session) blocks an exe replacement or outlives the hub | A waiter exits within a second when `run\daemon.stopped` or `bin\hub.exe.new` exists or `hub.db` is gone; one waiter per session | None known |
 | T15 | TB-E | Information disclosure | Another Windows user reads `hub.db` | Owner-only ACL on the data folder (`ensurePrivateDir`) | No encryption at rest (accepted; same class as the plain transcripts) |
 | T16 | TB-E | Repudiation | No record of what the hub sent | `run\relay.log` traces each relay run without the text; mail and decisions are stored with sender role and session | Logs are local and editable by the user (single-user tool) |
 | T17 | A6 | Tampering | A modified build is installed and runs at every login | `hub install` refuses a build from uncommitted changes unless forced; a release needs a passing Windows test report; CI runs tests, CodeQL and Semgrep; actions pinned by SHA | The user can install any build they choose |
