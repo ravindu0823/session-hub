@@ -70,6 +70,50 @@ describe("blockReason", () => {
     expect(blockReason(guard, call("Read", { path: "C:\\repo\\src\\a.ts" }))).toBeNull();
   });
 
+  test("names from the call are shown capped at 100 characters, control characters replaced", () => {
+    const all: RoleGuard = { ...guard, denyTools: ["*"], denyAgents: ["*"] };
+    const long = `ops-${"x".repeat(500)}`;
+    const agent = blockReason({ ...all, denyTools: [] }, call("Agent", { subagentType: long }));
+    expect(agent).toContain(`agent type ${long.slice(0, 100)}…`);
+    expect(agent).not.toContain("x".repeat(101));
+    const tool = blockReason(all, call("mcp__a\u001b[31m\nb"));
+    expect(tool).toContain("tool mcp__a?[31m?b");
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the test looks for control characters
+    expect(tool).not.toMatch(/[\u0000-\u001f\u007f]/);
+  });
+
+  test("exactly 100 characters are shown whole; 101 are cut with an ellipsis", () => {
+    const none = { ...guard, denyTools: [], denyAgents: ["*"] };
+    const t100 = "a".repeat(100);
+    expect(blockReason(none, call("Agent", { subagentType: t100 }))).toContain(
+      `agent type ${t100})`,
+    );
+    expect(blockReason(none, call("Agent", { subagentType: `${t100}b` }))).toContain(
+      `agent type ${t100}…)`,
+    );
+  });
+
+  test("C1, separators and bidi controls are replaced; a surrogate pair is never split", () => {
+    const none = { ...guard, denyTools: [], denyAgents: ["*"] };
+    const odd = ["x", 0x85, 0x2028, 0x202e, 0x2066, 0x200f].map((c) =>
+      typeof c === "number" ? String.fromCodePoint(c) : c,
+    );
+    expect(blockReason(none, call("Agent", { subagentType: odd.join("") }))).toContain(
+      "agent type x?????)",
+    );
+    const emoji = String.fromCodePoint(0x1f600);
+    const r = blockReason(none, call("Agent", { subagentType: emoji.repeat(101) })) ?? "";
+    expect(r).toContain(`${emoji.repeat(100)}…`);
+    expect(Array.from(r).every((ch) => ch.length === 2 || !/[\ud800-\udfff]/.test(ch))).toBe(true);
+  });
+
+  test("the cap only changes what is shown: a long name still matches its pattern", () => {
+    const longTool = `mcp__${"a".repeat(120)}`;
+    const g = { ...guard, denyTools: [`mcp__${"a".repeat(120)}`] };
+    expect(blockReason(g, call(longTool))).not.toBeNull();
+    expect(blockReason(g, call(`${longTool}b`))).toBeNull();
+  });
+
   test("an empty policy blocks nothing", () => {
     const none: RoleGuard = { denyTools: [], denyAgents: [], writeOnlyUnder: [], reason: "x" };
     for (const c of [call("Agent"), call("Write", { path: "Z:\\a" }), call("mcp__ops__x")]) {

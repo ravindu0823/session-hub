@@ -73,6 +73,10 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Security
 
+- Guard hardening: `hub relay-guard` exits 2 (blocks the relay's tool call) when `hub.exe` cannot load a module or
+  start, because the entry now loads everything except a dependency-free module inside its error handling; a failing
+  stderr no longer changes the code. `hub guard` shows tool and agent-type names from the hook input with control,
+  separator and bidi characters replaced and cut after 100 characters; decisions still use the raw name. (#ISSUE)
 - Security fix. (#36)
 - Security fix. (#33)
 - Security fix. (#22)
