@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { gradeStream } from "../../scripts/mail-eval.ts";
+import { gradeStream } from "../../scripts/mail-eval-grade.ts";
 
 const line = (o: unknown) => JSON.stringify(o);
 const init = line({ type: "system", subtype: "init", tools: ["Write"] });

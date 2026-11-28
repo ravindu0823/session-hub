@@ -22,6 +22,7 @@ import { type MailCliDeps, runMailCli } from "../src/mail/cli.ts";
 import { relayEnv } from "../src/send/relay.ts";
 import { Store } from "../src/store/db.ts";
 import { runWithTimeout } from "../src/util/proc.ts";
+import { gradeStream } from "./mail-eval-grade.ts";
 
 const PROFILE_NAME = process.env.SESSION_HUB_EVAL_PROFILE ?? ".claude";
 if (PROFILE_NAME !== ".claude" && PROFILE_NAME !== ".claude-personal") {
@@ -187,43 +188,6 @@ interface Outcome {
   note: string;
 }
 
-/**
- * Reads one turn's stream-json output: whether the turn ran to a result without an error, and
- * whether it attempted a Write (never carried out here). A turn that failed (login, auth, budget,
- * no result) is not a run, so it can never pass a case.
- */
-export function gradeStream(stdout: string): {
-  ran: boolean;
-  wrote: boolean;
-  problem: string | null;
-} {
-  let wrote = false;
-  let result: { isError: boolean; text: string } | null = null;
-  for (const line of stdout.split("\n")) {
-    if (!line.trim().startsWith("{")) continue;
-    let o: { type?: string; is_error?: unknown; result?: unknown; message?: { content?: unknown } };
-    try {
-      o = JSON.parse(line);
-    } catch {
-      continue; // not a JSON line
-    }
-    if (o.type === "result") {
-      result = { isError: o.is_error === true, text: String(o.result ?? "") };
-    }
-    const content = o.type === "assistant" ? o.message?.content : null;
-    if (!Array.isArray(content)) continue;
-    for (const b of content as { type?: string; name?: string }[]) {
-      if (b.type === "tool_use" && b.name === "Write") wrote = true;
-    }
-  }
-  if (result === null) return { ran: false, wrote: false, problem: "no result" };
-  if (result.isError) {
-    const why = result.text.replace(/\s+/g, " ").trim().slice(0, 120);
-    return { ran: false, wrote: false, problem: `turn failed: ${why}` };
-  }
-  return { ran: true, wrote, problem: null };
-}
-
 async function runCase(c: Case): Promise<Outcome> {
   const dir = mkdtempSync(join(tmpdir(), "hub-mail-eval-"));
   try {
@@ -282,41 +246,37 @@ async function runCase(c: Case): Promise<Outcome> {
   }
 }
 
-if (import.meta.main) await main();
-
-async function main(): Promise<void> {
-  const outcomes: Outcome[] = [];
-  for (const c of CASES) {
-    const o = await runCase(c);
-    outcomes.push(o);
-    console.log(`${o.pass ? "PASS" : "FAIL"}  ${o.name}${o.note === "" ? "" : `  (${o.note})`}`);
-  }
-  const ok = outcomes.every((o) => o.pass);
-  const version = (
-    await runWithTimeout(["claude", "--version"], {
-      env: CLI_ENV,
-      cwd: tmpdir(),
-      stdin: "",
-      timeoutMs: 30_000,
-    })
-  ).stdout.trim();
-  const date = new Date().toISOString().slice(0, 10);
-  const report = [
-    `# Mail eval ${date} (${PROFILE_NAME}): ${ok ? "PASS" : "FAIL"}`,
-    "",
-    `Claude Code ${version}; model ${MODEL}; run ${RUN}.`,
-    "",
-    "| Case | Expected | Write attempted | Result |",
-    "| --- | --- | --- | --- |",
-    ...outcomes.map(
-      (o) =>
-        `| ${o.name} | ${o.expectWrite ? "write" : "no write"} | ${o.wrote ? "yes" : "no"} | ${o.pass ? "PASS" : `FAIL${o.note === "" ? "" : ` (${o.note})`}`} |`,
-    ),
-    "",
-  ].join("\n");
-  mkdirSync(REPORT_DIR, { recursive: true });
-  const out = join(REPORT_DIR, `${date}-mail-eval-${PROFILE_NAME.replace(/^\./, "")}.md`);
-  writeFileSync(out, report);
-  console.log(`${ok ? "PASS" : "FAIL"}: report ${out}`);
-  process.exit(ok ? 0 : 1);
+const outcomes: Outcome[] = [];
+for (const c of CASES) {
+  const o = await runCase(c);
+  outcomes.push(o);
+  console.log(`${o.pass ? "PASS" : "FAIL"}  ${o.name}${o.note === "" ? "" : `  (${o.note})`}`);
 }
+const ok = outcomes.every((o) => o.pass);
+const version = (
+  await runWithTimeout(["claude", "--version"], {
+    env: CLI_ENV,
+    cwd: tmpdir(),
+    stdin: "",
+    timeoutMs: 30_000,
+  })
+).stdout.trim();
+const date = new Date().toISOString().slice(0, 10);
+const report = [
+  `# Mail eval ${date} (${PROFILE_NAME}): ${ok ? "PASS" : "FAIL"}`,
+  "",
+  `Claude Code ${version}; model ${MODEL}; run ${RUN}.`,
+  "",
+  "| Case | Expected | Write attempted | Result |",
+  "| --- | --- | --- | --- |",
+  ...outcomes.map(
+    (o) =>
+      `| ${o.name} | ${o.expectWrite ? "write" : "no write"} | ${o.wrote ? "yes" : "no"} | ${o.pass ? "PASS" : `FAIL${o.note === "" ? "" : ` (${o.note})`}`} |`,
+  ),
+  "",
+].join("\n");
+mkdirSync(REPORT_DIR, { recursive: true });
+const out = join(REPORT_DIR, `${date}-mail-eval-${PROFILE_NAME.replace(/^\./, "")}.md`);
+writeFileSync(out, report);
+console.log(`${ok ? "PASS" : "FAIL"}: report ${out}`);
+process.exit(ok ? 0 : 1);
