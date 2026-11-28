@@ -34,7 +34,11 @@ export interface WaiterState {
   close(): void;
 }
 
-/** Sessions not seen for this long are forgotten: the index's retention window (PII-03). */
+/**
+ * Sessions not seen for this long are forgotten: the index's retention window (PII-03). It must stay
+ * at least the longest mail lifetime (7 days): forgetting a session whose mail can still be queued
+ * would make its first waiter after that record the mail as seen, so it would not ring.
+ */
 const KEEP_MS = RETENTION_MS;
 
 /** `PRAGMA user_version` of waiters.db; raise it with any change to the tables below. */
