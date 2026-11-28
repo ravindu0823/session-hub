@@ -69,6 +69,8 @@ export interface RolesConfig {
   reservedPrefixes: string[];
   /** Timed mail the daemon sends from the hub to a role (`schedules` in roles.json). */
   schedules: Schedule[];
+  /** Why schedules were dropped (never their body); the rest of the file still loads. */
+  scheduleProblems: string[];
   /** How long queued mail waits for its role before it expires. */
   expiryMs: number;
   /** How long delivered mail may stay unacknowledged before its sender is told. */
@@ -273,6 +275,7 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     expiryMs: DEFAULT_EXPIRY_MS,
     ackTimeoutMs: DEFAULT_ACK_TIMEOUT_MS,
     schedules: [],
+    scheduleProblems: [],
   };
   if (text === null) return cfg;
   let json: unknown;
@@ -295,7 +298,11 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     cfg.reservedPrefixes = list as string[];
   }
   checkPrefixes(cfg);
-  if (json.schedules !== undefined) cfg.schedules = parseSchedules(json.schedules);
+  if (json.schedules !== undefined) {
+    const s = parseSchedules(json.schedules);
+    cfg.schedules = s.schedules;
+    cfg.scheduleProblems = s.problems;
+  }
   if (json.mail !== undefined) {
     if (!isRecord(json.mail)) throw new RolesConfigError("mail must be an object");
     if (json.mail.expiryHours !== undefined) {
@@ -327,20 +334,56 @@ const MAX_SCHEDULES = 20;
 const MAX_SLOTS = 24;
 const MAX_SCHEDULE_BODY = 2_000;
 
-function parseSchedules(v: unknown): Schedule[] {
+/**
+ * Schedules are read leniently: a bad one is dropped with a problem line (never its body), so a typo
+ * in one schedule never makes the whole roles file invalid (which would switch every guard off).
+ */
+function parseSchedules(v: unknown): { schedules: Schedule[]; problems: string[] } {
   if (!Array.isArray(v) || v.length > MAX_SCHEDULES) {
-    throw new RolesConfigError(`schedules must be a list of up to ${MAX_SCHEDULES}`);
+    return { schedules: [], problems: [`schedules must be a list of up to ${MAX_SCHEDULES}`] };
   }
   const seen = new Set<string>();
-  return v.map((e): Schedule => {
+  const schedules: Schedule[] = [];
+  const problems: string[] = [];
+  for (const e of v) {
+    try {
+      const s = parseSchedule(e, seen);
+      seen.add(s.id);
+      schedules.push(s);
+    } catch (err) {
+      problems.push(
+        err instanceof RolesConfigError
+          ? err.message.replace(/^roles\.json: /, "")
+          : "bad schedule",
+      );
+    }
+  }
+  return { schedules, problems };
+}
+
+/** A body may hold printable text, tab and line breaks; no C0/C1 controls or bidi marks. */
+function refusedInBody(body: string): boolean {
+  for (const ch of body) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c === 0x09 || c === 0x0a) continue;
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) return true;
+    if (c === 0x200e || c === 0x200f || (c >= 0x202a && c <= 0x202e)) return true;
+    if (c >= 0x2066 && c <= 0x2069) return true;
+  }
+  return false;
+}
+
+function parseSchedule(e: unknown, seen: ReadonlySet<string>): Schedule {
+  {
+    // \r is refused with the other controls: a body line break is \n only.
     if (!isRecord(e)) throw new RolesConfigError("each schedule must be an object");
     const { id, to, at, body } = e;
     if (typeof id !== "string" || !isRoleName(id) || seen.has(id)) {
+      const shown = typeof id === "string" && isRoleName(id) ? id : "?";
       throw new RolesConfigError(
-        `schedule "${String(id)}": id must be a unique name (a-z, 0-9, ".", "_", "-")`,
+        `schedule "${shown}": id must be a unique name (a-z, 0-9, ".", "_", "-")`,
       );
     }
-    seen.add(id);
     if (typeof to !== "string" || !isRoleName(to) || isReservedRole(to)) {
       throw new RolesConfigError(`schedule "${id}": to must be a role name, not owner or hub`);
     }
@@ -359,8 +402,7 @@ function parseSchedules(v: unknown): Schedule[] {
       typeof body !== "string" ||
       body.trim() === "" ||
       body.length > MAX_SCHEDULE_BODY ||
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
-      /[\u0000-\u0008\u000b-\u001f\u007f]/.test(body)
+      refusedInBody(body)
     ) {
       throw new RolesConfigError(
         `schedule "${id}": body must be 1 to ${MAX_SCHEDULE_BODY} characters of text`,
@@ -370,7 +412,7 @@ function parseSchedules(v: unknown): Schedule[] {
       throw new RolesConfigError(`schedule "${id}": body looks like it holds a secret`);
     }
     return { id, to, at: at as string[], body };
-  });
+  }
 }
 
 export type RoleResult = { role: string } | { error: string };

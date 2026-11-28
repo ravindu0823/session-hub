@@ -8,7 +8,7 @@ import {
   type RolesConfig,
   roleOfSession,
 } from "./roles.ts";
-import { fireSchedules, localOffsetMinutes } from "./schedule.ts";
+import { fireSchedules, localOffset, type OffsetOf } from "./schedule.ts";
 import {
   type AnswerResult,
   type DecisionRow,
@@ -354,7 +354,7 @@ export function mailUpkeep(
   store: Store,
   cfg: RolesConfig,
   now: number,
-  offsetMinutes: number = localOffsetMinutes(now),
+  offsetOf: OffsetOf = localOffset,
 ): UpkeepResult {
   const mail = store.mail();
   return store.tx(() => {
@@ -401,7 +401,7 @@ export function mailUpkeep(
         expiresAt: now + cfg.expiryMs,
       });
     }
-    const scheduled = fireSchedules(store, cfg, now, offsetMinutes);
+    const scheduled = fireSchedules(store, cfg, now, offsetOf);
     return {
       expired: expired.length,
       requeued: requeued.length,

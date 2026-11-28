@@ -374,9 +374,12 @@ wakes its session at set local times:
 
 Each due slot sends one `task` mail on thread `sched:<id>`, ending with `scheduled 14:03`. A slot missed while the PC
 slept or the daemon was stopped is sent once when the daemon runs again, marked `late: sent <time>`; older missed
-slots are not sent. No new mail is sent while the schedule's last one is still queued, so mail never piles up. Times
-are the PC's local time. A body that looks like it holds a secret, a bad time or a duplicate id makes `roles.json`
-invalid. Nothing besides the mail is stored.
+slots are not sent. No new mail is sent while the schedule's last one is still queued, so queued mail does not pile
+up (delivered but unacknowledged ones still add up, one per slot). Times are the PC's local time, and each slot uses
+the offset in force at its own time, so a daylight saving change does not send a slot twice. A schedule with a bad
+time, a duplicate id, control characters or a body that looks like it holds a secret is dropped and the rest of
+`roles.json` still loads; `hub roles` lists each schedule with its last send, names a target role that nobody can
+take mail for, and shows each dropped schedule's problem (never its body). Nothing besides the mail is stored.
 
 **Role guard.** A role in `roles.json` can carry a tool policy, for example to keep a coordinating session from
 doing work that belongs to other sessions:

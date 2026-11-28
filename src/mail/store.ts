@@ -241,11 +241,17 @@ export class MailStore {
     return rows.map(toMail);
   }
 
-  /** The newest mail `fromRole` sent on `thread`, or null. */
-  lastOnThread(thread: string, fromRole: string): MailRow | null {
+  /**
+   * The newest scheduled mail on `thread`: a `task` from the hub with no session. Hub notices (`fyi`)
+   * and replies on the same thread never count.
+   */
+  lastScheduled(thread: string): MailRow | null {
     const r = this.db
-      .query("SELECT * FROM mail WHERE thread = ? AND from_role = ? ORDER BY id DESC LIMIT 1")
-      .get(thread, fromRole) as Row | null;
+      .query(
+        `SELECT * FROM mail WHERE thread = ? AND from_role = '${HUB_ROLE}' AND kind = 'task'
+           AND from_session IS NULL ORDER BY id DESC LIMIT 1`,
+      )
+      .get(thread) as Row | null;
     return r ? toMail(r) : null;
   }
 
