@@ -107,7 +107,8 @@ describe("import boundaries", () => {
   });
 
   test("Windows platform code is imported only by composition roots; sysbin (pure paths) anywhere", () => {
-    const roots = new Set(["src/cli.ts", "src/cli/real-deps.ts", "src/daemon-main.ts"]);
+    // src/cli.ts is the dependency-free entry; hub.exe's wiring lives in src/cli-main.ts.
+    const roots = new Set(["src/cli-main.ts", "src/cli/real-deps.ts", "src/daemon-main.ts"]);
     const bad: string[] = [];
     for (const p of TS) {
       const rel = posix(relative(ROOT, join(ROOT, p)));
