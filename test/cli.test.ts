@@ -974,13 +974,13 @@ describe("upkeepTick", () => {
       {
         now: () => 5,
         expireSends: () => 2,
-        mailUpkeep: () => ({ expired: 1, requeued: 0, flagged: 3, closed: 4 }),
+        mailUpkeep: () => ({ expired: 1, requeued: 0, flagged: 3, closed: 4, scheduled: 2 }),
       },
       log,
     );
     expect(lines).toEqual([
       ["info", "sends_expired", { count: 2 }],
-      ["info", "mail_upkeep", { expired: 1, requeued: 0, flagged: 3, closed: 4 }],
+      ["info", "mail_upkeep", { expired: 1, requeued: 0, flagged: 3, closed: 4, scheduled: 2 }],
     ]);
   });
 
@@ -991,7 +991,7 @@ describe("upkeepTick", () => {
       {
         now: () => 5,
         expireSends: () => 0,
-        mailUpkeep: () => ({ expired: 0, requeued: 0, flagged: 0, closed: 0 }),
+        mailUpkeep: () => ({ expired: 0, requeued: 0, flagged: 0, closed: 0, scheduled: 0 }),
       },
       log,
     );
@@ -1007,13 +1007,13 @@ describe("upkeepTick", () => {
         expireSends: () => {
           throw new Error("busy");
         },
-        mailUpkeep: () => ({ expired: 0, requeued: 2, flagged: 0, closed: 0 }),
+        mailUpkeep: () => ({ expired: 0, requeued: 2, flagged: 0, closed: 0, scheduled: 0 }),
       },
       log,
     );
     expect(lines).toEqual([
       ["warn", "expire_failed", { err: "Error", msg: "busy" }],
-      ["info", "mail_upkeep", { expired: 0, requeued: 2, flagged: 0, closed: 0 }],
+      ["info", "mail_upkeep", { expired: 0, requeued: 2, flagged: 0, closed: 0, scheduled: 0 }],
     ]);
     const second = memLog();
     upkeepTick(

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { blockReason, insideAny, matchesName, type RoleGuard } from "../../src/guard/policy";
+import {
+  blockReason,
+  insideAny,
+  matchesName,
+  type RoleGuard,
+  sameFolder,
+} from "../../src/guard/policy";
 
 const guard: RoleGuard = {
   denyTools: ["mcp__ops*", "mcp__vault__exec", "WebFetch"],
@@ -36,6 +42,27 @@ describe("insideAny", () => {
     expect(insideAny("notes\\a.md", guard.writeOnlyUnder)).toBe(false);
     expect(insideAny("\\work\\notes\\a.md", guard.writeOnlyUnder)).toBe(false);
     expect(insideAny("D:\\work\\notes\\a.md", guard.writeOnlyUnder)).toBe(false);
+  });
+});
+
+describe("sameFolder", () => {
+  test("case, slashes, a trailing separator, dot segments and device prefixes aside", () => {
+    expect(sameFolder("C:\\Users\\me", "c:/users/ME/")).toBe(true);
+    expect(sameFolder("C:\\Users\\x\\..\\me", "C:\\Users\\me")).toBe(true);
+    expect(sameFolder("\\\\?\\C:\\Users\\me", "C:\\Users\\me")).toBe(true);
+    expect(sameFolder("\\\\.\\C:\\Users\\me", "C:\\Users\\me")).toBe(true);
+    expect(sameFolder("\\\\?\\UNC\\srv\\share\\me", "\\\\srv\\share\\me")).toBe(true);
+    expect(sameFolder("C:\\", "c:/")).toBe(true);
+  });
+
+  test("subfolders, siblings, relative, drive-relative, driveless and empty paths never match", () => {
+    expect(sameFolder("C:\\Users\\me\\proj", "C:\\Users\\me")).toBe(false);
+    expect(sameFolder("C:\\Users\\me2", "C:\\Users\\me")).toBe(false);
+    expect(sameFolder("me", "C:\\Users\\me")).toBe(false);
+    expect(sameFolder("C:me", "C:\\Users\\me")).toBe(false);
+    expect(sameFolder("C:", "C:\\")).toBe(false);
+    expect(sameFolder("\\Users\\me", "C:\\Users\\me")).toBe(false);
+    expect(sameFolder("", "C:\\Users\\me")).toBe(false);
   });
 });
 
