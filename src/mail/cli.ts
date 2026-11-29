@@ -810,7 +810,11 @@ async function runMailHook(d: MailCliDeps): Promise<number> {
     const cfg = parseRolesConfig(d.readRoles());
     store = d.openStore();
     if (store === null) return 0;
-    const waitMs = call.event === "SessionStart" ? (d.hookWaitMs ?? DEFAULT_HOOK_WAIT_MS) : 0;
+    // A headless run (claude -p) is often never indexed: waiting would only slow every scripted run.
+    const waitMs =
+      call.event === "SessionStart" && !unattendedSession(d.env)
+        ? (d.hookWaitMs ?? DEFAULT_HOOK_WAIT_MS)
+        : 0;
     let s = store.getSession(call.sid);
     for (let waited = 0; s === null && waited < waitMs; waited += HOOK_POLL_MS) {
       await d.sleep(HOOK_POLL_MS);

@@ -277,7 +277,7 @@ chat that two roles list) under `problems`.
 `UserPromptSubmit`. It reads the hook input, finds the session's role and, when that role has open mail, adds one
 line of context naming the ids, kinds and sender roles (never the text; a sender that is not a valid role name shows
 as unknown, owner and hub mail as unverified) and the command that reads them. With no mail it prints nothing. A
-SessionStart call waits up to 5 s for the daemon to index the new session; UserPromptSubmit never waits. It changes
+SessionStart call waits up to 5 s for the daemon to index the new session (not in a headless `claude -p` run); UserPromptSubmit never waits. It changes
 nothing and always exits 0, so it never blocks a prompt; an unexpected failure (an older index, a bad `roles.json`)
 writes one stderr line with the error class only. It does not wake an idle session: for that, use `hub mail wait`
 (below) or run `hub mail follow` under a monitor. Install a build that has `hub mail hook` before you add it, then add it to each profile's
