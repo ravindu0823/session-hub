@@ -13,6 +13,9 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 - Threat model in `docs/threat-model/session-hub.md`: assets, actors, data flow with trust boundaries, and STRIDE
   threats with their mitigations and residual risks for the relay, mail, hooks, the guard and stored data. (#58)
+- `hub sessions last [--json]`: per role in `roles.json`, its live session or the last ended interactive session to
+  resume. `scripts/launcher/restore-sessions.ps1` prints (or, for the roles named with `-Role`, runs) one launcher
+  call per dead role that resumes it, never touching a live role. (#57)
 - An invalid `roles.json` no longer drops every role: the daemon keeps the last valid file as `roles.last-good.json`
   and every command, hook and the guard use it, with a warning in `hub roles`, on stderr and in the status line.
   `hub roles check [--file <path>]` validates a file before it replaces `roles.json`. (#56)

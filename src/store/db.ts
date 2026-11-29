@@ -310,6 +310,34 @@ export class Store {
     }));
   }
 
+  /** Identity, folder, kind and times of every indexed session (for `hub sessions last`). */
+  sessionTraces(): {
+    sessionId: string;
+    name: string;
+    profile: string;
+    cwd: string;
+    kind: string;
+    startedAt: number;
+    updatedAt: number;
+    endedAt: number | null;
+  }[] {
+    const rows = this.db
+      .query(
+        "SELECT session_id, name, profile, cwd, kind, started_at, updated_at, ended_at FROM sessions ORDER BY session_id",
+      )
+      .all() as Row[];
+    return rows.map((r) => ({
+      sessionId: r.session_id as string,
+      name: r.name as string,
+      profile: r.profile as string,
+      cwd: r.cwd as string,
+      kind: r.kind as string,
+      startedAt: r.started_at as number,
+      updatedAt: r.updated_at as number,
+      endedAt: (r.ended_at as number | null) ?? null,
+    }));
+  }
+
   listSessions(): SessionView[] {
     const rows = this.db
       .query(
