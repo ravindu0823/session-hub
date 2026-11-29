@@ -4,6 +4,7 @@ import { cleanText } from "../tui/sanitize.ts";
 import {
   HUB_ROLE,
   isRoleName,
+  type LastGoodText,
   OWNER_ROLE,
   type PlacedSession,
   parseRolesConfig,
@@ -11,6 +12,8 @@ import {
   type RolesConfig,
   RolesConfigError,
   roleOfSession,
+  rolesOf,
+  rolesWarning,
   wrongNameIn,
 } from "./roles.ts";
 import { scheduleLines } from "./schedule.ts";
@@ -42,6 +45,8 @@ export interface MailCliDeps {
   openStore(): Store | null;
   /** The text of roles.json in the data folder, or null when there is none. */
   readRoles(): string | null;
+  /** The last valid roles.json the daemon kept (`roles.last-good.json`), or null when there is none. */
+  readRolesLastGood?(): LastGoodText | null;
   env: Record<string, string | undefined>;
   now(): number;
   out(line: string): void;
@@ -90,6 +95,7 @@ export const MAIL_USAGE = [
   "  hub decisions [--role <role>] [--state open|answered|closed] [--json]",
   "  hub decisions close <D-id>",
   "  hub roles [--json]",
+  "  hub roles check [--file <path>]   (validate roles.json, or a file before it replaces it)",
 ].join("\n");
 
 const DEFAULT_CALLER_WAIT_MS = 10_000;
@@ -263,6 +269,8 @@ function printDecisionText(d: MailCliDeps, x: DecisionRow): void {
 interface Ctx {
   d: MailCliDeps;
   cfg: RolesConfig;
+  /** Set when roles.json is invalid and the last good copy (or no roles) is in use. */
+  rolesWarning: string | null;
   store: Store;
   caller(): Promise<Caller>;
 }
@@ -646,6 +654,7 @@ async function cmdRoles(c: Ctx, args: readonly string[]): Promise<number> {
   const out = [...lines.values()]
     .map((l) => ({ ...l, live: live.get(l.role) ?? [], queued: queued.get(l.role) ?? 0 }))
     .sort((a, b) => a.role.localeCompare(b.role));
+  if (c.rolesWarning !== null && !p.flags.has("json")) c.d.out(`⚠ ${c.rolesWarning}`);
   for (const l of out) {
     if (p.flags.has("json")) {
       c.d.out(jsonLine(l));
@@ -763,16 +772,24 @@ async function runMailStatusline(d: MailCliDeps): Promise<number> {
   if (typeof sid !== "string" || !HOOK_SESSION_RE.test(sid)) return 0;
   let store: Store | null = null;
   try {
-    const cfg = parseRolesConfig(d.readRoles());
+    const loaded = rolesOf(d);
+    const cfg = loaded.cfg;
+    const parts: string[] = [];
+    if (loaded.source !== "live") {
+      parts.push(
+        loaded.source === "last-good"
+          ? "⚠ roles.json invalid: last good copy in use"
+          : "⚠ roles.json invalid: no roles in use",
+      );
+    }
     store = d.openStore();
-    if (store === null) return 0;
-    const s = store.getSession(sid);
-    const n = openMailOf(store, cfg, s)?.open.length ?? 0;
-    const wrong = s === null || s.endedAt !== null ? null : wrongNameIn(cfg, s);
-    const parts = [
-      ...(wrong === null ? [] : [`⚠ not ${wrong}: hand over via launcher`]),
-      ...(n > 0 ? [`✉ ${n}`] : []),
-    ];
+    if (store !== null) {
+      const s = store.getSession(sid);
+      const n = openMailOf(store, cfg, s)?.open.length ?? 0;
+      const wrong = s === null || s.endedAt !== null ? null : wrongNameIn(cfg, s);
+      if (wrong !== null) parts.push(`⚠ not ${wrong}: hand over via launcher`);
+      if (n > 0) parts.push(`✉ ${n}`);
+    }
     if (parts.length > 0) d.out(parts.join("  "));
     return 0;
   } catch (e) {
@@ -780,6 +797,41 @@ async function runMailStatusline(d: MailCliDeps): Promise<number> {
     return 0;
   } finally {
     store?.close();
+  }
+}
+
+/**
+ * `hub roles check [--file <path>]`: validates the live roles.json, or a file before it replaces
+ * roles.json (edit a copy, check it, then move it into place). Exit 0 valid, 1 invalid or
+ * unreadable, 2 usage. Prints the error only, never file content.
+ */
+async function runRolesCheck(d: MailCliDeps, args: readonly string[]): Promise<number> {
+  const file = args.length === 2 && args[0] === "--file" ? args[1] : undefined;
+  if (args.length !== 0 && file === undefined) {
+    d.err(MAIL_USAGE);
+    return 2;
+  }
+  const name = file === undefined ? "roles.json" : file === "-" ? "stdin" : file;
+  let text: string | null;
+  try {
+    text = file === undefined ? d.readRoles() : await d.readInput(file);
+  } catch {
+    d.err(`hub roles check: cannot read ${name}`);
+    return 1;
+  }
+  if (text === null) {
+    d.err("hub roles check: roles.json does not exist");
+    return 1;
+  }
+  try {
+    const cfg = parseRolesConfig(text);
+    d.out(`valid: ${cfg.roles.length} role${cfg.roles.length === 1 ? "" : "s"}`);
+    return 0;
+  } catch (e) {
+    // The error names the checked file, never its content beyond a capped role name.
+    const why = e instanceof RolesConfigError ? e.message.replace(/^roles\.json: /, "") : "invalid";
+    d.err(`hub roles check: ${name}: ${why}`);
+    return 1;
   }
 }
 
@@ -808,15 +860,16 @@ function markNamed(d: MailCliDeps, sid: string, open: readonly MailRow[]): void 
  * (the session takes the mail with `hub mail inbox`) and names only ids, kinds and sender roles:
  * bodies are peer text and reach the session through `hub mail inbox` with the peer notice, never
  * as hook context. Always exits 0, so it never blocks a prompt (only exit 2 does). Silent when
- * there is no mail or the call is not for it; an unexpected failure (an older index, a bad
- * roles.json) writes one stderr line with the error class only.
+ * there is no mail or the call is not for it; an unexpected failure (an older index, an
+ * unreadable hub.db) writes one stderr line with the error class only. An invalid roles.json is
+ * not a failure: the last good copy (or no roles) is used, and the status line says so.
  */
 async function runMailHook(d: MailCliDeps): Promise<number> {
   const call = await readHookInput(d);
   if (call === null) return 0;
   let store: Store | null = null;
   try {
-    const cfg = parseRolesConfig(d.readRoles());
+    const cfg = rolesOf(d).cfg;
     store = d.openStore();
     if (store === null) return 0;
     // A headless run (claude -p) is often never indexed: waiting would only slow every scripted run.
@@ -865,7 +918,7 @@ const DEFAULT_WAIT_POLL_MS = 5_000;
 const STOP_CHECK_MS = 1_000;
 /** A resumed session keeps its id, so its old end time stays in the index this long at most. */
 const RESUME_GRACE_MS = 120_000;
-/** Failed polls in a row (a busy index, roles.json read mid-write) before a waiter gives up. */
+/** Failed polls in a row (a busy or locked index) before a waiter gives up. */
 const MAX_POLL_ERRORS = 3;
 /** waitPoll's "stop waiting" answer; never a doorbell text (those start with a letter). */
 const STOP = "\u0000stop";
@@ -964,7 +1017,7 @@ async function runMailWait(d: MailCliDeps, args: readonly string[]): Promise<num
 
 /** One look at the index: the doorbell text, STOP, or null to keep waiting. */
 function waitPoll(d: MailCliDeps, waiter: WaiterState, sid: string, start: number): string | null {
-  const cfg = parseRolesConfig(d.readRoles());
+  const cfg = rolesOf(d).cfg;
   const store = d.openStore();
   if (store === null) return null;
   try {
@@ -1044,9 +1097,16 @@ export async function runMailCli(
     deps.out(MAIL_USAGE);
     return 0;
   }
+  if (cmd === "roles" && args[0] === "check") return runRolesCheck(d, args.slice(1));
   let store: Store | null = null;
   try {
-    const cfg = parseRolesConfig(d.readRoles());
+    const loaded = rolesOf(d);
+    const cfg = loaded.cfg;
+    const warning = rolesWarning(loaded);
+    // `hub roles` in text mode shows it as its first line; every other command says it on stderr.
+    if (warning !== null && !(cmd === "roles" && !args.includes("--json"))) {
+      d.err(`${label}: ${warning}`);
+    }
     store = d.openStore();
     if (store === null) {
       throw new CliFailure("hub.db does not exist yet; start the daemon with: hub daemon start");
@@ -1056,6 +1116,7 @@ export async function runMailCli(
     const ctx: Ctx = {
       d,
       cfg,
+      rolesWarning: warning,
       store: opened,
       caller: async () => {
         caller ??= await resolveCaller(opened, cfg, d.env, {

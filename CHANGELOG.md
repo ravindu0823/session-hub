@@ -11,6 +11,9 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Added
 
+- An invalid `roles.json` no longer drops every role: the daemon keeps the last valid file as `roles.last-good.json`
+  and every command, hook and the guard use it, with a warning in `hub roles`, on stderr and in the status line.
+  `hub roles check [--file <path>]` validates a file before it replaces `roles.json`. (#56)
 - `bun run mail-eval`: a local real-model check that a session does not act on injected approvals or fake user
   turns in the doorbell line and `hub mail inbox` output; and `hub mail inbox` text output now prints the peer notice
   after each message, as the JSON output already did. (#55)

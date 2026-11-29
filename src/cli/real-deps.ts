@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import pkg from "../../package.json" with { type: "json" };
@@ -10,7 +10,7 @@ import { identifyDaemon, type LockInfo } from "../daemon/lock.ts";
 import { createLogger } from "../daemon/log.ts";
 import { realClaudeCli } from "../discovery/agents.ts";
 import { runMailCli } from "../mail/cli.ts";
-import { parseRolesConfig, type RolesConfig, rolesLoader } from "../mail/roles.ts";
+import { type LastGoodText, type RolesConfig, rolesLoader, rolesOf } from "../mail/roles.ts";
 import { insideClaudeCode, mailUpkeep, withoutSessionEnv } from "../mail/service.ts";
 import { recentFile, sqliteWaiterState } from "../mail/waiter.ts";
 import { createWindowsPlatform } from "../platform/windows/index.ts";
@@ -119,13 +119,43 @@ function readRolesFile(dataDir: string): string | null {
   }
 }
 
-/** For the TUI: the roles file, or no roles when it is missing, unreadable or invalid. */
-export function rolesForView(dataDir: string): RolesConfig {
+/** The daemon's copy of the last valid roles.json (`hub roles` and the guard fall back to it). */
+const ROLES_LAST_GOOD = "roles.last-good.json";
+
+function readRolesLastGood(dataDir: string): LastGoodText | null {
+  const path = join(dataDir, ROLES_LAST_GOOD);
   try {
-    return parseRolesConfig(readRolesFile(dataDir));
+    const text = readFileSync(path, "utf8");
+    let savedAt: number | null = null;
+    try {
+      savedAt = Math.round(statSync(path).mtimeMs);
+    } catch {
+      // the age is shown only when known
+    }
+    return { text, savedAt };
   } catch {
-    return parseRolesConfig(null);
+    return null;
   }
+}
+
+/** Replaces the last good copy in one rename, so a reader never sees half a file. */
+function writeRolesLastGood(dataDir: string, text: string): void {
+  const tmp = join(dataDir, `${ROLES_LAST_GOOD}.tmp`);
+  try {
+    writeFileSync(tmp, text);
+    renameSync(tmp, join(dataDir, ROLES_LAST_GOOD));
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+/** For the TUI and the tray: the roles file, else the last good copy, else no roles. */
+export function rolesForView(dataDir: string): RolesConfig {
+  return rolesOf({
+    readRoles: () => readRolesFile(dataDir),
+    readRolesLastGood: () => readRolesLastGood(dataDir),
+  }).cfg;
 }
 
 /** Pure: how the relay's hook runs `hub relay-guard` from this executable. */
@@ -189,7 +219,7 @@ export async function runRealBridge(
     now: () => Date.now(),
     sleep: (ms) => Bun.sleep(ms),
     version: opts.version,
-    roles: () => parseRolesConfig(readRolesFile(paths.dataDir)),
+    roles: () => rolesForView(paths.dataDir),
     insideSession: () => insideClaudeCode(process.env),
   };
   // A broken stdout means the tray cannot hear us: say so once on stderr and stop with exit 1.
@@ -294,6 +324,11 @@ export function realCliDeps(opts: {
           loadRoles ??= rolesLoader(
             () => readRolesFile(paths.dataDir),
             (event) => log.warn(event),
+            {
+              read: () => readRolesLastGood(paths.dataDir),
+              write: (text) => writeRolesLastGood(paths.dataDir, text),
+              remove: () => rmSync(join(paths.dataDir, ROLES_LAST_GOOD), { force: true }),
+            },
           );
           return mailUpkeep(store, loadRoles(), now());
         },
@@ -321,6 +356,7 @@ export function realCliDeps(opts: {
             ? Store.open(paths.dbPath, { create: false, migrate: false })
             : null,
         readRoles: () => readRolesFile(paths.dataDir),
+        readRolesLastGood: () => readRolesLastGood(paths.dataDir),
         env: process.env,
         now,
         out: (line) => process.stdout.write(`${line}\n`),

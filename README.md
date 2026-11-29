@@ -255,6 +255,18 @@ A top-level `"reservedPrefixes": ["OLD"]` keeps prefixes of families that have n
 used twice make the file invalid; `hub roles` lists softer problems per role (a folder or brief that does not exist, a
 chat that two roles list) under `problems`.
 
+**An invalid file.** The daemon keeps a copy of the last valid `roles.json` as `roles.last-good.json`. While
+`roles.json` is invalid, every command, hook, the guard, the TUI and the tray use that copy, so one typo does not
+switch a role's guard off or stop its mail. `hub roles` and `hub guard status` say so on their first line
+(`⚠ roles.json invalid (...): using the last good copy saved <time> UTC`), other commands on stderr, and
+`hub mail statusline` shows `⚠ roles.json invalid: last good copy in use`. The TUI and the tray do not show it yet.
+With no copy there are no roles: sessions are known only by name and no guard applies, which the same places
+report, and `hub guard` writes one stderr line on each tool call (exit 0). When `roles.json` stays missing for
+about a minute (three daemon checks) the daemon deletes the copy, so removing the file drops every role and a later typo cannot bring old
+roles back. Check an edited copy before it replaces the file: `hub roles check --file roles.new.json` prints
+`valid: N roles` (exit 0) or the error (exit 1), never the file's content; `hub roles check` alone checks the live
+file.
+
 **Send and receive** from a session's shell:
 
 | Command | What it does |
@@ -279,7 +291,7 @@ line of context naming the ids, kinds and sender roles (never the text; a sender
 as unknown, owner and hub mail as unverified) and the command that reads them. With no mail it prints nothing. A
 SessionStart call waits up to 5 s for the daemon to index the new session, except in a session nobody watches
 (`claude -p` and SDK runs, detected as for `hub mail wait` below); UserPromptSubmit never waits. It changes nothing
-and always exits 0, so it never blocks a prompt; an unexpected failure (an older index, a bad `roles.json`)
+and always exits 0, so it never blocks a prompt; an unexpected failure (an older index, an unreadable `hub.db`)
 writes one stderr line with the error class only. It does not wake an idle session: for that, use `hub mail wait`
 (below) or run `hub mail follow` under a monitor. Install a build that has `hub mail hook` before you add it, then add it to each profile's
 `settings.json` (use the installed path of `hub.exe`):
@@ -523,6 +535,7 @@ Everything lives in `%LOCALAPPDATA%\SessionHub\`:
 | `hub.db` | Session list, parsed status sections and the masked message text of each session, with a full-text index | Messages older than 7 days are deleted from every session, live ones included; a session's row goes 7 days after it ends. The daemon purges hourly and compacts the file daily |
 | `hub.db` (mail) | Mail between sessions and the decision list, as sent (not masked: text that looks secret is refused) | Mail older than 7 days is deleted (queued mail expires first, so its sender is told); a decision goes 7 days after it was answered or closed; an open one is closed after 30 days without an answer |
 | `roles.json` | Your roles, if you made the file | Yours to keep or delete |
+| `roles.last-good.json` | The daemon's copy of the last valid `roles.json`, used while `roles.json` is invalid | Replaced on each valid change |
 | `gui.json` | Tray settings and unsent drafts | A draft is dropped when its session has not been seen for 7 days |
 | `run\` | Daemon and tray logs, `relay.log`, lock and pid files | Logs never contain message text |
 | `bin\` | The installed programs and `install-manifest.txt` | Until `hub uninstall` |
