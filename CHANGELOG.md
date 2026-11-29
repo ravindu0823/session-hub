@@ -11,6 +11,9 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Added
 
+- `bun run mail-eval`: a local real-model check that a session does not act on injected approvals or fake user
+  turns in the doorbell line and `hub mail inbox` output; and `hub mail inbox` text output now prints the peer notice
+  after each message, as the JSON output already did. (#55)
 - Schedules in `roles.json`: the daemon sends a timed `task` mail from the hub to a role at set local times, so the
   doorbell wakes its session; a slot missed while the PC slept is sent once, marked late, and mail never piles up.
   (#52)
