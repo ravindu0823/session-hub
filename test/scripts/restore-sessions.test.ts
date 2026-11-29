@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { sysbin } from "../../src/platform/windows/sysbin";
 
 // Runs the real script in Windows PowerShell 5.1 with a fake hub and a fake launcher.
@@ -344,7 +352,10 @@ describe.skipIf(!win)("restore-sessions.ps1", () => {
     async () => {
       const r = await restore(["-Role", "web"], fakeHub([entry("web")]), { promptDir: "rel" });
       expect(r.code).toBe(0);
-      expect(called()[0]?.prompt).toBe(join(dir, "rel", "web.txt"));
+      // Compare real paths: a temp folder can be named by its 8.3 short name (RUNNER~1 on CI).
+      const got = called()[0]?.prompt ?? "";
+      expect(isAbsolute(got)).toBe(true);
+      expect(realpathSync.native(got)).toBe(realpathSync.native(join(dir, "rel", "web.txt")));
       expect(existsSync(join(dir, "rel", "web.txt"))).toBe(true);
     },
     T,
