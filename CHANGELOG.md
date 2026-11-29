@@ -11,6 +11,8 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Added
 
+- Threat model in `docs/threat-model/session-hub.md`: assets, actors, data flow with trust boundaries, and STRIDE
+  threats with their mitigations and residual risks for the relay, mail, hooks, the guard and stored data. (#58)
 - `hub sessions last [--json]`: per role in `roles.json`, its live session or the last ended interactive session to
   resume. `scripts/launcher/restore-sessions.ps1` prints (or, for the roles named with `-Role`, runs) one launcher
   call per dead role that resumes it, never touching a live role. (#57)
