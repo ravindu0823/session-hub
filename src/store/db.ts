@@ -286,20 +286,26 @@ export class Store {
     return r ? toSession(r) : null;
   }
 
-  /** Name, profile and end time of every indexed session (for role lookups), without status. */
+  /** Name, profile, start folder, kind and end time of every indexed session (for role lookups), without status. */
   sessionIdentities(): {
     sessionId: string;
     name: string;
     profile: string;
+    cwd: string;
+    kind: string;
     endedAt: number | null;
   }[] {
     const rows = this.db
-      .query("SELECT session_id, name, profile, ended_at FROM sessions ORDER BY session_id")
+      .query(
+        "SELECT session_id, name, profile, cwd, kind, ended_at FROM sessions ORDER BY session_id",
+      )
       .all() as Row[];
     return rows.map((r) => ({
       sessionId: r.session_id as string,
       name: r.name as string,
       profile: r.profile as string,
+      cwd: r.cwd as string,
+      kind: r.kind as string,
       endedAt: (r.ended_at as number | null) ?? null,
     }));
   }
