@@ -30,6 +30,7 @@ import {
   sendMail,
   unattendedSession,
 } from "./service.ts";
+import { lastSessions } from "./sessions.ts";
 import {
   type DecisionRow,
   type DecisionState,
@@ -96,6 +97,7 @@ export const MAIL_USAGE = [
   "  hub decisions close <D-id>",
   "  hub roles [--json]",
   "  hub roles check [--file <path>]   (validate roles.json, or a file before it replaces it)",
+  "  hub sessions last [--json]   per role: live, or the last ended session to resume",
 ].join("\n");
 
 const DEFAULT_CALLER_WAIT_MS = 10_000;
@@ -682,6 +684,31 @@ async function cmdRoles(c: Ctx, args: readonly string[]): Promise<number> {
 }
 
 /**
+ * `hub sessions last [--json]`: per role in roles.json, whether it is live, else the last ended
+ * interactive session to resume (id, profile, folder, end time). Read-only; for a restore script
+ * that starts dead roles through a launcher. The hub itself never starts sessions.
+ */
+async function cmdSessions(c: Ctx, args: readonly string[]): Promise<number> {
+  if (args[0] !== "last") throw new UsageError();
+  const p = parseArgs(args.slice(1), { flags: ["json"] });
+  const lines = lastSessions(c.cfg, c.store.sessionTraces());
+  for (const l of lines) {
+    if (p.flags.has("json")) {
+      c.d.out(jsonLine(l));
+    } else if (l.sessionId === null) {
+      c.d.out(`${l.role}: no session in the index (it keeps 7 days)`);
+    } else if (l.live) {
+      c.d.out(`${l.role}: live (${l.name}) [${l.profile}]`);
+    } else {
+      const ended = new Date(l.endedAt ?? 0).toISOString().slice(0, 16).replace("T", " ");
+      c.d.out(`${l.role}: ended ${ended} UTC, resume ${l.sessionId} in ${l.cwd} [${l.profile}]`);
+    }
+  }
+  if (lines.length === 0 && !p.flags.has("json")) c.d.out("no roles yet");
+  return 0;
+}
+
+/**
  * How long a SessionStart hook waits for the daemon to index the new session (discovery debounces
  * 500 ms, then runs `claude agents --json`). UserPromptSubmit never waits: a session that is not
  * indexed by its first prompt (daemon stopped) must not slow every prompt down. An unattended
@@ -1064,11 +1091,12 @@ const COMMANDS: Record<string, (c: Ctx, args: readonly string[]) => Promise<numb
   answer: cmdAnswer,
   decisions: cmdDecisions,
   roles: cmdRoles,
+  sessions: cmdSessions,
 };
 
 export const MAIL_COMMANDS: readonly string[] = [...Object.keys(COMMANDS), "guard"];
 
-/** Runs `hub mail|ask|answer|decisions|roles`. Exit code: 0 ok, 1 refused or failed, 2 usage. */
+/** Runs `hub mail|ask|answer|decisions|roles|sessions`. Exit code: 0 ok, 1 refused or failed, 2 usage. */
 export async function runMailCli(
   cmd: string,
   args: readonly string[],

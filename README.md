@@ -267,6 +267,19 @@ roles back. Check an edited copy before it replaces the file: `hub roles check -
 `valid: N roles` (exit 0) or the error (exit 1), never the file's content; `hub roles check` alone checks the live
 file.
 
+**Restore after a restart.** `hub sessions last [--json]` lists each role in `roles.json` with its live session, or
+else the last ended interactive session the index still holds (seven days): id, profile, folder and end time.
+`scripts/launcher/restore-sessions.ps1` turns that into launcher calls that resume each dead role with
+`claude --resume`. Copy it next to your own launcher script, which must accept `-Role`, `-Dir`, `-PromptFile`,
+`-ResumeId` and `-Profile` (`claude` or `personal`). Without `-Role` it only prints the calls; `-Role web,api` starts
+those roles (add `-DryRun` to print instead). It never touches a live role, starts nothing while the daemon is
+stopped, writes a short resume prompt per role, exits 1 when a launch fails, and never runs by itself. Index values
+are treated as untrusted: a folder must be a plain local path (drive letter, no `..`, no quotes, `$`, `;` or control
+characters) inside the role's `folder` from `roles.json` when it has one, and anything that fails is skipped without
+being printed. `-Launcher`, `-Hub` and `-PromptDir` override where it looks. The live check is one read of the index:
+a role started by hand while the script runs can still be doubled. The idea follows the session restore in LifeOS
+(MIT).
+
 **Send and receive** from a session's shell:
 
 | Command | What it does |
