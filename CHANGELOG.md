@@ -54,7 +54,7 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 ### Changed
 
 - `hub mail wait` forgets a session's doorbell records after 7 days unseen (the index's retention window) instead
-  of 14. (#ISSUE)
+  of 14. (#53)
 - Waiting items already answered are hidden in the tray and the TUI instead of shown dimmed; an answered
   item whose answer box still holds text stays in view. (#18)
 - `hub uninstall` deletes the data folder by default; `--keep-data` keeps it. (#11)
