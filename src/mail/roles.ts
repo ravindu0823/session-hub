@@ -203,7 +203,9 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
   if (!isRecord(v)) throw new RolesConfigError("each entry in roles must be an object");
   const role = v.role;
   if (typeof role !== "string" || !isRoleName(role)) {
-    throw new RolesConfigError(`"${String(role)}" is not a role name (a-z, 0-9, ".", "_", "-")`);
+    // Echo at most 64 characters: the message reaches stderr and session transcripts.
+    const shown = typeof role === "string" ? [...role].slice(0, 64).join("") : typeof role;
+    throw new RolesConfigError(`"${shown}" is not a role name (a-z, 0-9, ".", "_", "-")`);
   }
   if (isReservedRole(role)) throw new RolesConfigError(`"${role}" is reserved`);
   if (seen.has(role)) throw new RolesConfigError(`"${role}" is listed twice`);
@@ -530,25 +532,171 @@ export function knownRoles(
   return out;
 }
 
+/** The last valid roles file text, kept by the daemon (`roles.last-good.json` in the data folder). */
+/** The last good copy's text and when it was saved (null when unknown). */
+export interface LastGoodText {
+  text: string;
+  savedAt: number | null;
+}
+
+export interface LastGoodCopy {
+  read(): LastGoodText | null;
+  write(text: string): void;
+  /** Deletes the copy; a missing copy is not an error. */
+  remove(): void;
+}
+
 /**
- * For the daemon: reads the roles file on every call. An invalid or unreadable file gives the default
- * timings and no roles, and `warn("roles_invalid")` runs once until the file is valid (or gone) again.
- * The warning carries no file content.
+ * Loader calls in a row with no roles.json before the daemon deletes the last good copy: the
+ * owner removed the file on purpose, and a later typo must not bring the old roles back. Not on the
+ * first call, since some editors save by deleting and writing again.
+ */
+export const COPY_DROP_AFTER_MISSES = 3;
+
+/**
+ * For the daemon: reads the roles file on every call. A valid file is kept as the last good copy
+ * (written only when its text changes). An invalid or unreadable file gives the last good copy, or
+ * the default timings and no roles when there is none, and `warn("roles_invalid")` runs once until
+ * the file is valid (or gone) again. A failed copy write never changes the result: it warns
+ * `roles_copy_failed` once and is retried on the next call. No warning carries file content.
  */
 export function rolesLoader(
   read: () => string | null,
   warn: (event: string) => void,
+  lastGood?: LastGoodCopy,
 ): () => RolesConfig {
   let warned = false;
+  let copyWarned = false;
+  let kept: string | null = null;
+  let misses = 0;
   return () => {
+    let text: string | null;
+    let cfg: RolesConfig;
     try {
-      const cfg = parseRolesConfig(read());
-      warned = false;
-      return cfg;
+      text = read();
+      cfg = parseRolesConfig(text);
     } catch {
       if (!warned) warn("roles_invalid");
       warned = true;
-      return parseRolesConfig(null);
+      misses = 0;
+      return lastGood === undefined
+        ? parseRolesConfig(null)
+        : fromLastGood("invalid", () => lastGood.read()).cfg;
     }
+    warned = false;
+    if (lastGood === undefined) return cfg;
+    try {
+      if (text === null) {
+        if (++misses === COPY_DROP_AFTER_MISSES) {
+          lastGood.remove();
+          kept = null;
+        }
+      } else {
+        misses = 0;
+        if (text !== kept) {
+          if (lastGood.read()?.text !== text) lastGood.write(text);
+          kept = text;
+        }
+      }
+      copyWarned = false;
+    } catch {
+      if (!copyWarned) warn("roles_copy_failed");
+      copyWarned = true;
+      if (text === null) misses--; // retry the delete next time
+    }
+    return cfg;
   };
+}
+
+/** Where the roles in use came from: the live file (or none), the last good copy, or nothing. */
+export type RolesSource = "live" | "last-good" | "none";
+
+export interface LoadedRoles {
+  cfg: RolesConfig;
+  source: RolesSource;
+  /** Why the live file was not used (no file content), or null. */
+  error: string | null;
+  /** When the last good copy in use was saved, or null. */
+  copySavedAt: number | null;
+}
+
+/** Where readers get roles.json and the daemon's last good copy from. */
+export interface RolesFiles {
+  readRoles(): string | null;
+  readRolesLastGood?(): LastGoodText | null;
+}
+
+/** The roles in use for a command, hook or view: see readRoles. */
+export function rolesOf(d: RolesFiles): LoadedRoles {
+  return readRoles(
+    () => d.readRoles(),
+    () => d.readRolesLastGood?.() ?? null,
+  );
+}
+
+const MAX_ERROR_CHARS = 200;
+
+/**
+ * The roles in use: the live file when it is valid (or missing: no roles), else the last good copy
+ * the daemon kept, else no roles. Readers never throw for a bad roles file: one typo must not switch
+ * a guard off (the last good copy keeps it) or stop mail. With no usable copy there are no roles, so
+ * guards do not apply; callers show `error` so it is noticed.
+ */
+export function loadRoles(
+  live: string | null,
+  readLastGood: () => LastGoodText | null,
+): LoadedRoles {
+  try {
+    return { cfg: parseRolesConfig(live), source: "live", error: null, copySavedAt: null };
+  } catch (e) {
+    return fromLastGood(
+      e instanceof RolesConfigError ? e.message : "roles.json: unreadable",
+      readLastGood,
+    );
+  }
+}
+
+/** loadRoles for readers: a live file that cannot be read counts as invalid too. */
+export function readRoles(
+  readLive: () => string | null,
+  readLastGood: () => LastGoodText | null,
+): LoadedRoles {
+  let live: string | null;
+  try {
+    live = readLive();
+  } catch {
+    return fromLastGood("roles.json: unreadable", readLastGood);
+  }
+  return loadRoles(live, readLastGood);
+}
+
+function fromLastGood(raw: string, readLastGood: () => LastGoodText | null): LoadedRoles {
+  const error =
+    [...raw].length > MAX_ERROR_CHARS ? `${[...raw].slice(0, MAX_ERROR_CHARS).join("")}…` : raw;
+  try {
+    const copy = readLastGood();
+    if (copy !== null) {
+      return {
+        cfg: parseRolesConfig(copy.text),
+        source: "last-good",
+        error,
+        copySavedAt: copy.savedAt,
+      };
+    }
+  } catch {
+    // no usable copy
+  }
+  return { cfg: parseRolesConfig(null), source: "none", error, copySavedAt: null };
+}
+
+/** One line on a bad roles file, or null when the live file is in use. */
+export function rolesWarning(r: LoadedRoles): string | null {
+  if (r.source === "live") return null;
+  if (r.source === "none")
+    return `roles.json invalid (${r.error}): no last good copy, no guard applies`;
+  const saved =
+    r.copySavedAt === null
+      ? ""
+      : ` saved ${new Date(r.copySavedAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return `roles.json invalid (${r.error}): using the last good copy${saved}`;
 }
