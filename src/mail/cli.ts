@@ -667,7 +667,8 @@ async function cmdRoles(c: Ctx, args: readonly string[]): Promise<number> {
 /**
  * How long a SessionStart hook waits for the daemon to index the new session (discovery debounces
  * 500 ms, then runs `claude agents --json`). UserPromptSubmit never waits: a session that is not
- * indexed by its first prompt (daemon stopped) must not slow every prompt down.
+ * indexed by its first prompt (daemon stopped) must not slow every prompt down. An unattended
+ * session (`claude -p`, SDK runs) does not wait either.
  */
 const DEFAULT_HOOK_WAIT_MS = 5_000;
 const HOOK_POLL_MS = 250;
