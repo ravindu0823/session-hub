@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RETENTION_MS } from "../../src/config";
 import { recentFile, sqliteWaiterState, type WaiterState } from "../../src/mail/waiter";
 
 let dir: string;
@@ -112,10 +113,21 @@ describe("rung mail", () => {
     expect(a.takeNew("s-1", [k(1)], 2)).toEqual([k(1)]);
   });
 
-  test("a session not seen for 14 days is forgotten at the next claim", () => {
+  test("a session is kept for exactly the retention window, then forgotten at the next claim", () => {
     const a = state();
     a.takeNew("s-1", [k(1)], 0);
-    a.claim("s-2", 1, 15 * 24 * 3600_000);
-    expect(a.takeNew("s-1", [k(1), k(2)], 15 * 24 * 3600_000 + 1)).toEqual([]);
+    a.claim("s-2", 1, RETENTION_MS); // seen exactly RETENTION_MS ago: kept
+    expect(a.takeNew("s-1", [k(1), k(2)], RETENTION_MS)).toEqual([k(2)]);
+    a.claim("s-2", 1, 2 * RETENTION_MS + 1); // last seen RETENTION_MS + 1 ago: forgotten
+    const raw = new Database(path, { readonly: true });
+    try {
+      const n = raw.query("SELECT count(*) AS n FROM rung WHERE session_id = 's-1'").get() as {
+        n: number;
+      };
+      expect(n.n).toBe(0); // its rung rows went with it
+    } finally {
+      raw.close();
+    }
+    expect(a.takeNew("s-1", [k(1), k(2), k(3)], 2 * RETENTION_MS + 2)).toEqual([]);
   });
 });
