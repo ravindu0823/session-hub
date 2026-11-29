@@ -1063,6 +1063,16 @@ describe("hub mail hook: review fixes", () => {
     expect(sleeps).toBe(0);
   });
 
+  test("SessionStart in a headless run names the mail but suggests no Monitor", async () => {
+    rawMail("alpha");
+    hookInput("SessionStart", "s-beta");
+    const headless = { CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0" };
+    const t = text(await run("mail", ["hook"], { ...headless, ...BETA }));
+    expect(t).toContain("mail inbox");
+    expect(t).not.toContain("mail follow");
+    expect(t).not.toContain("Monitor");
+  });
+
   test("an SDK-built host that is attended keeps the SessionStart wait", async () => {
     let sleeps = 0;
     const counting = {

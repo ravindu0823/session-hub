@@ -82,6 +82,8 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Fixed
 
+- `hub mail hook` no longer suggests a Monitor on `hub mail follow` at SessionStart in a headless run (`claude -p`);
+  it still names the open mail. (#70)
 - `hub mail wait` exits at once in sessions nobody watches (`claude -p`, SDK runs). Before, a headless run with the
   doorbell hook in its settings could not exit until the waiter's time limit, up to 24 hours. (#50)
 - The daemon tests date their transcript fixtures from the test clock; fixed dates fell out of the
