@@ -4,7 +4,8 @@
  * session's own name. Role names, profiles and people live only in that local file.
  */
 
-import type { RoleGuard } from "../guard/policy.ts";
+import { type RoleGuard, sameFolder } from "../guard/policy.ts";
+import { maskSecrets } from "../security/mask.ts";
 
 /** Lower-case letters, digits, ".", "_" and "-", starting with a letter or digit; 1 to 64 characters. */
 const ROLE_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -60,12 +61,21 @@ export interface RoleEntry {
   questionPrefix: string | null;
   /** Tool policy `hub guard` applies to this role's sessions; null: none. */
   guard: RoleGuard | null;
+  /**
+   * The role claims its `folder`: an interactive session started exactly there gets this role's
+   * guard and a "not <role>" warning when it runs under another name. Never changes its mail role.
+   */
+  claimFolder: boolean;
 }
 
 export interface RolesConfig {
   roles: RoleEntry[];
   /** Question prefixes in use by families with no catalogue entry; no role may take them. */
   reservedPrefixes: string[];
+  /** Timed mail the daemon sends from the hub to a role (`schedules` in roles.json). */
+  schedules: Schedule[];
+  /** Why schedules were dropped (never their body); the rest of the file still loads. */
+  scheduleProblems: string[];
   /** How long queued mail waits for its role before it expires. */
   expiryMs: number;
   /** How long delivered mail may stay unacknowledged before its sender is told. */
@@ -228,11 +238,18 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
   if (v.gateway !== undefined && typeof v.gateway !== "boolean") {
     throw new RolesConfigError(`"${role}": gateway must be true or false`);
   }
+  if (v.claimFolder !== undefined && typeof v.claimFolder !== "boolean") {
+    throw new RolesConfigError(`"${role}": claimFolder must be true or false`);
+  }
+  const folder = optionalPath(v.folder, role, "folder");
+  if (v.claimFolder === true && folder === null) {
+    throw new RolesConfigError(`"${role}": claimFolder needs a folder`);
+  }
   return {
     role,
     profile,
     sessions,
-    folder: optionalPath(v.folder, role, "folder"),
+    folder,
     brief: optionalPath(v.brief, role, "brief"),
     model: optionalMatch(v.model, MODEL_RE, role, "model"),
     effort,
@@ -242,7 +259,28 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
     telegramChats: nameList(v.telegramChats, role, "telegramChats"),
     questionPrefix: optionalMatch(v.questionPrefix, PREFIX_RE, role, "questionPrefix"),
     guard: parseGuard(v.guard, role),
+    claimFolder: v.claimFolder === true,
   };
+}
+
+/**
+ * No folder is claimed by two roles of one profile (a role without a profile is in every profile),
+ * so a session is claimed by one role at most.
+ */
+function checkClaims(cfg: RolesConfig): void {
+  const claims = cfg.roles.filter((e) => e.claimFolder);
+  const overlap = (a: RoleEntry, b: RoleEntry) =>
+    a.profile === null || b.profile === null || a.profile === b.profile;
+  for (const [i, e] of claims.entries()) {
+    const other = claims
+      .slice(0, i)
+      .find((o) => overlap(o, e) && sameFolder(o.folder ?? "", e.folder ?? ""));
+    if (other !== undefined) {
+      throw new RolesConfigError(
+        `"${e.role}": folder ${e.folder} is already claimed by "${other.role}"`,
+      );
+    }
+  }
 }
 
 /** Every question prefix names one family: the reserved ones and each role's own. */
@@ -271,6 +309,8 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     reservedPrefixes: [],
     expiryMs: DEFAULT_EXPIRY_MS,
     ackTimeoutMs: DEFAULT_ACK_TIMEOUT_MS,
+    schedules: [],
+    scheduleProblems: [],
   };
   if (text === null) return cfg;
   let json: unknown;
@@ -293,6 +333,12 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     cfg.reservedPrefixes = list as string[];
   }
   checkPrefixes(cfg);
+  checkClaims(cfg);
+  if (json.schedules !== undefined) {
+    const s = parseSchedules(json.schedules);
+    cfg.schedules = s.schedules;
+    cfg.scheduleProblems = s.problems;
+  }
   if (json.mail !== undefined) {
     if (!isRecord(json.mail)) throw new RolesConfigError("mail must be an object");
     if (json.mail.expiryHours !== undefined) {
@@ -309,6 +355,100 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     }
   }
   return cfg;
+}
+
+/** Mail the daemon sends from the hub to role `to` at each local `HH:MM` in `at`. */
+export interface Schedule {
+  id: string;
+  to: string;
+  at: string[];
+  body: string;
+}
+
+const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const MAX_SCHEDULES = 20;
+const MAX_SLOTS = 24;
+const MAX_SCHEDULE_BODY = 2_000;
+
+/**
+ * Schedules are read leniently: a bad one is dropped with a problem line (never its body), so a typo
+ * in one schedule never makes the whole roles file invalid (which would switch every guard off).
+ */
+function parseSchedules(v: unknown): { schedules: Schedule[]; problems: string[] } {
+  if (!Array.isArray(v) || v.length > MAX_SCHEDULES) {
+    return { schedules: [], problems: [`schedules must be a list of up to ${MAX_SCHEDULES}`] };
+  }
+  const seen = new Set<string>();
+  const schedules: Schedule[] = [];
+  const problems: string[] = [];
+  for (const e of v) {
+    try {
+      const s = parseSchedule(e, seen);
+      seen.add(s.id);
+      schedules.push(s);
+    } catch (err) {
+      problems.push(
+        err instanceof RolesConfigError
+          ? err.message.replace(/^roles\.json: /, "")
+          : "bad schedule",
+      );
+    }
+  }
+  return { schedules, problems };
+}
+
+/** A body may hold printable text, tab and line breaks; no C0/C1 controls or bidi marks. */
+function refusedInBody(body: string): boolean {
+  for (const ch of body) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c === 0x09 || c === 0x0a) continue;
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) return true;
+    if (c === 0x200e || c === 0x200f || (c >= 0x202a && c <= 0x202e)) return true;
+    if (c >= 0x2066 && c <= 0x2069) return true;
+  }
+  return false;
+}
+
+function parseSchedule(e: unknown, seen: ReadonlySet<string>): Schedule {
+  {
+    // \r is refused with the other controls: a body line break is \n only.
+    if (!isRecord(e)) throw new RolesConfigError("each schedule must be an object");
+    const { id, to, at, body } = e;
+    if (typeof id !== "string" || !isRoleName(id) || seen.has(id)) {
+      const shown = typeof id === "string" && isRoleName(id) ? id : "?";
+      throw new RolesConfigError(
+        `schedule "${shown}": id must be a unique name (a-z, 0-9, ".", "_", "-")`,
+      );
+    }
+    if (typeof to !== "string" || !isRoleName(to) || isReservedRole(to)) {
+      throw new RolesConfigError(`schedule "${id}": to must be a role name, not owner or hub`);
+    }
+    if (
+      !Array.isArray(at) ||
+      at.length === 0 ||
+      at.length > MAX_SLOTS ||
+      !at.every((t) => typeof t === "string" && HHMM_RE.test(t)) ||
+      new Set(at).size !== at.length
+    ) {
+      throw new RolesConfigError(
+        `schedule "${id}": at must be 1 to ${MAX_SLOTS} different HH:MM times`,
+      );
+    }
+    if (
+      typeof body !== "string" ||
+      body.trim() === "" ||
+      body.length > MAX_SCHEDULE_BODY ||
+      refusedInBody(body)
+    ) {
+      throw new RolesConfigError(
+        `schedule "${id}": body must be 1 to ${MAX_SCHEDULE_BODY} characters of text`,
+      );
+    }
+    if (maskSecrets(body) !== body) {
+      throw new RolesConfigError(`schedule "${id}": body looks like it holds a secret`);
+    }
+    return { id, to, at: at as string[], body };
+  }
 }
 
 export type RoleResult = { role: string } | { error: string };
@@ -343,6 +483,40 @@ export function roleOfSession(cfg: RolesConfig, s: { name: string; profile: stri
     };
   }
   return { role: own };
+}
+
+/** What decides a folder claim: the session's start folder and kind, beside its name and profile. */
+export interface PlacedSession {
+  name: string;
+  profile: string;
+  cwd: string;
+  kind: string;
+}
+
+/**
+ * The role that claims the folder an interactive session started in (exactly that folder, not a
+ * subfolder), or null. Background sessions are never claimed: scripts and `claude -p` runs start
+ * in the same folders.
+ */
+export function folderClaimOf(cfg: RolesConfig, s: PlacedSession): RoleEntry | null {
+  if (s.kind !== "interactive") return null;
+  return (
+    cfg.roles.find(
+      (e) =>
+        e.claimFolder &&
+        e.folder !== null &&
+        (e.profile === null || e.profile === s.profile) &&
+        sameFolder(s.cwd, e.folder),
+    ) ?? null
+  );
+}
+
+/** The claiming role when the session runs in its folder under another role (or none); else null. */
+export function wrongNameIn(cfg: RolesConfig, s: PlacedSession): string | null {
+  const claim = folderClaimOf(cfg, s);
+  if (claim === null) return null;
+  const own = roleOfSession(cfg, s);
+  return "role" in own && own.role === claim.role ? null : claim.role;
 }
 
 /** Every role mail may be addressed to: configured ones, the owner, and those of indexed sessions. */

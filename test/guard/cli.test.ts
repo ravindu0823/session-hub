@@ -295,6 +295,103 @@ describe("hub guard: an invalid roles.json", () => {
   });
 });
 
+describe("hub guard: a role that claims its folder (claimFolder)", () => {
+  function place(id: string, name: string, cwd: string, kind = "interactive"): void {
+    const s = Store.open(dbPath);
+    opened.push(s);
+    s.upsertSession({ ...session(id, name), cwd, kind });
+  }
+  beforeEach(() => {
+    roles = JSON.stringify({
+      roles: [
+        { role: "lead", profile: "work", folder: "C:\\home\\me", claimFolder: true, guard: POLICY },
+        { role: "dev", guard: { denyTools: ["Bash"] } },
+      ],
+    });
+  });
+
+  test("an unnamed interactive session in the claimed folder gets the role's guard", async () => {
+    place("s-plain", "me-26", "C:\\home\\me");
+    hook("s-plain", "mcp__ops-live__deploy");
+    const r = await guard();
+    expect(r.code).toBe(2);
+    expect(r.err.join("")).toContain("blocked for role lead");
+    expect(r.err.join("")).toContain(
+      "this session started in the folder role lead claims; start lead through the launcher",
+    );
+    hook("s-plain", "Read", { file_path: "C:\\x" });
+    expect((await guard()).code).toBe(0);
+  });
+
+  test("a session of the claiming role is told nothing about a claim", async () => {
+    place("s-lead2", "lead", "C:\\home\\me");
+    hook("s-lead2", "mcp__ops-live__deploy");
+    const r = await guard();
+    expect(r.code).toBe(2);
+    expect(r.err.join("")).not.toContain("claims");
+  });
+
+  test("a name that is no role (or two roles) still gets the claim's guard", async () => {
+    place("s-odd", "two words", "C:\\home\\me");
+    hook("s-odd", "mcp__ops-live__deploy");
+    expect((await guard()).code).toBe(2);
+    place("s-up", "ME-26", "C:\\home\\me");
+    hook("s-up", "mcp__ops-live__deploy");
+    expect((await guard()).code).toBe(2);
+  });
+
+  test("a background session in the claimed folder is not guarded", async () => {
+    place("s-bg", "job", "C:\\home\\me", "background");
+    hook("s-bg", "mcp__ops-live__deploy");
+    expect((await guard()).code).toBe(0);
+  });
+
+  test("a session in a subfolder of the claimed folder is not guarded", async () => {
+    place("s-sub", "me-27", "C:\\home\\me\\proj");
+    hook("s-sub", "mcp__ops-live__deploy");
+    expect((await guard()).code).toBe(0);
+  });
+
+  test("a claiming role without a guard blocks nothing", async () => {
+    roles = JSON.stringify({
+      roles: [{ role: "lead", profile: "work", folder: "C:\\home\\me", claimFolder: true }],
+    });
+    place("s-plain", "me-26", "C:\\home\\me");
+    hook("s-plain", "mcp__ops-live__deploy");
+    expect((await guard()).code).toBe(0);
+  });
+
+  test("pausing the session's own role leaves the claim's guard on", async () => {
+    place("s-dev2", "dev", "C:\\home\\me");
+    offFile = JSON.stringify({ dev: clock + 60_000 });
+    hook("s-dev2", "Bash");
+    expect((await guard()).code).toBe(0);
+    hook("s-dev2", "mcp__ops-live__deploy");
+    expect((await guard()).code).toBe(2);
+  });
+
+  test("status names the folder a role claims", async () => {
+    const r = await guard(["status"]);
+    expect(r.out.join("\n")).toContain("lead: ON (");
+    expect(r.out.join("\n")).toContain("claims C:\\home\\me");
+  });
+
+  test("a session with its own guarded role in the folder gets both guards", async () => {
+    place("s-dev2", "dev", "C:\\home\\me");
+    hook("s-dev2", "Bash");
+    expect((await guard()).err.join("")).toContain("blocked for role dev");
+    hook("s-dev2", "mcp__ops-live__deploy");
+    expect((await guard()).err.join("")).toContain("blocked for role lead");
+  });
+
+  test("the owner's pause of the role also pauses the claim", async () => {
+    place("s-plain", "me-26", "C:\\home\\me");
+    offFile = JSON.stringify({ lead: clock + 60_000 });
+    hook("s-plain", "mcp__ops-live__deploy");
+    expect((await guard()).code).toBe(0);
+  });
+});
+
 describe("hub guard status, off and on", () => {
   test("status lists policies and pauses", async () => {
     let r = await guard(["status"]);

@@ -81,6 +81,22 @@ describe("sessions", () => {
     expect(s.listSessions().map((r) => r.sessionId)).toEqual(["b", "a", "c"]);
     expect(s.listSessions()[2]?.endedAt).toBe(5000);
   });
+
+  test("sessionIdentities returns name, profile, start folder, kind and end time", () => {
+    const s = open();
+    s.upsertSession(session({ cwd: "C:\\home\\me", kind: "background" }));
+    s.markEnded("s1", 5000);
+    expect(s.sessionIdentities()).toEqual([
+      {
+        sessionId: "s1",
+        name: "alpha",
+        profile: "work",
+        cwd: "C:\\home\\me",
+        kind: "background",
+        endedAt: 5000,
+      },
+    ]);
+  });
 });
 
 describe("tails", () => {

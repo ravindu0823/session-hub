@@ -14,6 +14,12 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 - An invalid `roles.json` no longer drops every role: the daemon keeps the last valid file as `roles.last-good.json`
   and every command, hook and the guard use it, with a warning in `hub roles`, on stderr and in the status line.
   `hub roles check [--file <path>]` validates a file before it replaces `roles.json`. (#56)
+- Schedules in `roles.json`: the daemon sends a timed `task` mail from the hub to a role at set local times, so the
+  doorbell wakes its session; a slot missed while the PC slept is sent once, marked late, and mail never piles up.
+  (#52)
+- `claimFolder` in `roles.json`: a role can claim its start folder, so an interactive session started there under
+  another name still gets the role's guard, and `hub roles` and the status line warn
+  `⚠ not <role>: hand over via launcher`. Mail stays addressed by name. (#51)
 - `hub guard`: a PreToolUse hook command that applies an optional per-role tool policy from `roles.json` (tools and
   agent types to block, folders writes are limited to, a reason); roles without a policy are never affected, and every
   problem lets the call through. The owner pauses a policy with `hub guard off` from outside Claude Code. (#47)
@@ -64,6 +70,8 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Fixed
 
+- `hub mail wait` exits at once in sessions nobody watches (`claude -p`, SDK runs). Before, a headless run with the
+  doorbell hook in its settings could not exit until the waiter's time limit, up to 24 hours. (#50)
 - The daemon tests date their transcript fixtures from the test clock; fixed dates fell out of the
   seven-day window and were purged, failing ten tests from 2026-11-20. (#27)
 - After `/compact`, the compaction summary and local command output were indexed as the owner's

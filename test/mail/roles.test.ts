@@ -3,6 +3,7 @@ import {
   COPY_DROP_AFTER_MISSES,
   DEFAULT_ACK_TIMEOUT_MS,
   DEFAULT_EXPIRY_MS,
+  folderClaimOf,
   isRoleName,
   knownRoles,
   loadRoles,
@@ -13,6 +14,7 @@ import {
   roleOfSession,
   rolesLoader,
   rolesWarning,
+  wrongNameIn,
 } from "../../src/mail/roles";
 
 describe("isRoleName", () => {
@@ -61,6 +63,7 @@ const NO_CATALOGUE = {
   telegramChats: [],
   questionPrefix: null,
   guard: null,
+  claimFolder: false,
 };
 
 describe("parseRolesConfig", () => {
@@ -130,7 +133,7 @@ describe("parseRolesConfig: the role catalogue", () => {
     const cfg = parseRolesConfig(
       JSON.stringify({ roles: [full], reservedPrefixes: ["OLD", "X1"] }),
     );
-    expect(cfg.roles).toEqual([{ ...full, sessions: ["web"], guard: null }]);
+    expect(cfg.roles).toEqual([{ ...full, sessions: ["web"], guard: null, claimFolder: false }]);
     expect(cfg.reservedPrefixes).toEqual(["OLD", "X1"]);
   });
 
@@ -492,5 +495,85 @@ describe("loadRoles: the live file, else the last good copy", () => {
     const w = rolesWarning(loadRoles(long, () => null)) ?? "";
     expect(w.length).toBeLessThan(300);
     expect(w).toContain('"Xyyy');
+  });
+});
+
+describe("claimFolder: a role that claims its start folder", () => {
+  const cfg = parseRolesConfig(
+    JSON.stringify({
+      roles: [
+        { role: "lead", profile: "work", folder: "C:\\Users\\me", claimFolder: true },
+        { role: "web", profile: "work", folder: "C:\\work\\web" },
+      ],
+    }),
+  );
+  const at = (over: Partial<{ name: string; profile: string; cwd: string; kind: string }>) => ({
+    name: "me-26",
+    profile: "work",
+    cwd: "C:\\Users\\me",
+    kind: "interactive",
+    ...over,
+  });
+
+  test("reads claimFolder; it defaults to false", () => {
+    expect(cfg.roles.map((r) => r.claimFolder)).toEqual([true, false]);
+  });
+
+  test("an interactive session started exactly in the folder is claimed, whatever its name", () => {
+    expect(folderClaimOf(cfg, at({}))?.role).toBe("lead");
+    expect(folderClaimOf(cfg, at({ name: "web", cwd: "c:/users/ME/" }))?.role).toBe("lead");
+  });
+
+  test("background sessions, subfolders, other folders and other profiles are not claimed", () => {
+    expect(folderClaimOf(cfg, at({ kind: "background" }))).toBeNull();
+    expect(folderClaimOf(cfg, at({ cwd: "C:\\Users\\me\\proj" }))).toBeNull();
+    expect(folderClaimOf(cfg, at({ cwd: "C:\\Users\\me2" }))).toBeNull();
+    expect(folderClaimOf(cfg, at({ cwd: "C:\\work\\web" }))).toBeNull(); // web does not claim
+    expect(folderClaimOf(cfg, at({ profile: "home" }))).toBeNull();
+    expect(folderClaimOf(cfg, at({ cwd: "" }))).toBeNull();
+  });
+
+  test("the claim never changes the session's role, so mail stays name-based", () => {
+    expect(roleOfSession(cfg, at({}))).toEqual({ role: "me-26" });
+  });
+
+  test("wrongNameIn names the claiming role when the session's own role is another one", () => {
+    expect(wrongNameIn(cfg, at({}))).toBe("lead");
+    expect(wrongNameIn(cfg, at({ name: "lead" }))).toBeNull();
+    expect(wrongNameIn(cfg, at({ name: "two words" }))).toBe("lead");
+    expect(wrongNameIn(cfg, at({ kind: "background" }))).toBeNull();
+  });
+
+  test("refuses claimFolder that is not a boolean, has no folder, or a folder two roles claim", () => {
+    const bad = [
+      [{ role: "a", folder: "C:\\x", claimFolder: "yes" }],
+      [{ role: "a", claimFolder: true }],
+      [
+        { role: "a", folder: "C:\\x", claimFolder: true },
+        { role: "b", folder: "c:/X/", claimFolder: true },
+      ],
+    ];
+    for (const roles of bad) {
+      expect(() => parseRolesConfig(JSON.stringify({ roles }))).toThrow(RolesConfigError);
+    }
+  });
+
+  test("two roles may claim one folder in different profiles; overlapping profiles are refused", () => {
+    const two = parseRolesConfig(
+      JSON.stringify({
+        roles: [
+          { role: "a", profile: "work", folder: "C:\\x", claimFolder: true },
+          { role: "b", profile: "home", folder: "c:/X/", claimFolder: true },
+        ],
+      }),
+    );
+    const s = { name: "x-1", cwd: "C:\\x", kind: "interactive" };
+    expect(folderClaimOf(two, { ...s, profile: "work" })?.role).toBe("a");
+    expect(folderClaimOf(two, { ...s, profile: "home" })?.role).toBe("b");
+    const anyProfile = [
+      { role: "a", folder: "C:\\x", claimFolder: true },
+      { role: "b", profile: "home", folder: "C:\\x", claimFolder: true },
+    ];
+    expect(() => parseRolesConfig(JSON.stringify({ roles: anyProfile }))).toThrow(RolesConfigError);
   });
 });
