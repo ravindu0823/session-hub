@@ -11,6 +11,9 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Added
 
+- Schedules in `roles.json`: the daemon sends a timed `task` mail from the hub to a role at set local times, so the
+  doorbell wakes its session; a slot missed while the PC slept is sent once, marked late, and mail never piles up.
+  (#52)
 - `claimFolder` in `roles.json`: a role can claim its start folder, so an interactive session started there under
   another name still gets the role's guard, and `hub roles` and the status line warn
   `⚠ not <role>: hand over via launcher`. Mail stays addressed by name. (#51)
