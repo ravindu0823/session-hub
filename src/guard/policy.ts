@@ -37,9 +37,33 @@ function folderKey(p: string): string {
     .toLowerCase();
 }
 
+/** True for an absolute path with a drive or a UNC share; "\x" (current drive) does not count. */
+function rooted(p: string): boolean {
+  return win32.isAbsolute(p) && !/^[\\/](?![\\/])/.test(p);
+}
+
+/** `\\?\C:\x` and `\\.\C:\x` as `C:\x`, `\\?\UNC\srv\share` as `\\srv\share`. */
+function withoutDevicePrefix(p: string): string {
+  const s = p.replaceAll("/", "\\");
+  if (/^\\\\\?\\UNC\\/i.test(s)) return `\\\\${s.slice(8)}`;
+  if (/^\\\\[?.]\\[A-Za-z]:/.test(s)) return s.slice(4);
+  return s;
+}
+
+/**
+ * True when `a` and `b` are the same absolute folder: case, slashes, a trailing separator, `.` and
+ * `..` segments and a `\\?\` or `\\.\` prefix aside. Short (8.3) names, junctions, `subst` drives
+ * and mapped drives are compared as text, so they do not match their target.
+ */
+export function sameFolder(a: string, b: string): boolean {
+  const x = withoutDevicePrefix(a);
+  const y = withoutDevicePrefix(b);
+  return rooted(x) && rooted(y) && folderKey(x) === folderKey(y);
+}
+
 /** True when `path` is an absolute path inside (or equal to) one of `folders`. */
 export function insideAny(path: string, folders: readonly string[]): boolean {
-  if (!win32.isAbsolute(path) || /^[\\/](?![\\/])/.test(path)) return false; // "\x" has no drive
+  if (!rooted(path)) return false; // "\x" has no drive
   const p = folderKey(path);
   return folders.some((f) => {
     const k = folderKey(f);

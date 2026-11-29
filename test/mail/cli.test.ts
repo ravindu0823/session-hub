@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type MailCliDeps, runMailCli } from "../../src/mail/cli";
@@ -54,6 +54,7 @@ const NO_CATALOGUE = {
   telegramChats: [],
   questionPrefix: null,
   guard: null,
+  claimFolder: false,
   problems: [],
 };
 
@@ -445,6 +446,25 @@ describe("hub roles", () => {
     expect(human).toContain("beta: 1 queued, no live session (start one named beta)");
   });
 
+  test("text output lists schedules after the roles; JSON output does not", async () => {
+    roles = JSON.stringify({
+      roles: [{ role: "alpha", profile: "work" }],
+      schedules: [
+        { id: "monitor", to: "alpha", at: ["09:03"], body: "check" },
+        { id: "lost", to: "nobody", at: ["10:00"], body: "check" },
+        { id: "Bad" },
+      ],
+    });
+    const out = (await run("roles", [], {})).out;
+    expect(out).toContain("schedule monitor to alpha at 09:03; never sent");
+    expect(out.join("\n")).toContain(
+      "schedule lost to nobody at 10:00; never sent; no role nobody",
+    );
+    expect(out.join("\n")).toContain('schedule problem: schedule "?"');
+    const json = (await run("roles", ["--json"], {})).out;
+    expect(json.join("\n")).not.toContain("schedule");
+  });
+
   test("returns the catalogue fields and flags missing paths and shared chats as problems", async () => {
     roles = JSON.stringify({
       roles: [
@@ -482,6 +502,41 @@ describe("hub roles", () => {
     ]);
     const human = (await run("roles", [], {}, { exists: (p) => present.has(p) })).out.join("\n");
     expect(human).toContain("beta: 0 queued, live: beta [profile home] (2 problems)");
+  });
+  test("flags a live interactive session in a claimed folder under another name", async () => {
+    roles = JSON.stringify({
+      roles: [{ role: "beta", profile: "home", folder: "C:/home/me", claimFolder: true }],
+    });
+    const s = open();
+    s.upsertSession(session("s-plain", { name: "me-26", profile: "home", cwd: "C:/home/me" }));
+    s.upsertSession(
+      session("s-job", { name: "job", profile: "home", cwd: "C:/home/me", kind: "background" }),
+    );
+    s.upsertSession(
+      session("s-old", { name: "me-25", profile: "home", cwd: "C:/home/me", endedAt: 5 }),
+    );
+    const rows = (await run("roles", ["--json"], {})).out.map((l) => json(l));
+    expect(rows.find((x) => x.role === "beta")).toMatchObject({
+      claimFolder: true,
+      problems: [
+        "session me-26 runs in this role's folder under another name: hand over via launcher",
+      ],
+    });
+  });
+
+  test("text output prints each problem under its role, control characters and line breaks folded", async () => {
+    roles = JSON.stringify({
+      roles: [{ role: "beta", profile: "home", folder: "C:/home/me", claimFolder: true }],
+    });
+    open().upsertSession(
+      session("s-plain", { name: "me\u001b[31m\n26", profile: "home", cwd: "C:/home/me" }),
+    );
+    const out = (await run("roles", [], {})).out;
+    const i = out.findIndex((l) => l.startsWith("beta:"));
+    expect(out[i]).toContain("(1 problem)");
+    expect(out[i + 1]).toMatch(/^ {2}- session me.*26 runs in this role's folder/);
+    expect(out.join("\n")).not.toContain("\u001b");
+    expect(out[i + 1]).not.toContain("\n");
   });
 });
 
@@ -1046,6 +1101,26 @@ describe("hub mail statusline", () => {
     expect(await run("mail", ["statusline"], {})).toEqual(silent);
   });
 
+  test("a session in a claimed folder under another name is warned to hand over", async () => {
+    roles = JSON.stringify({
+      roles: [{ role: "beta", profile: "home", folder: "C:/home/me", claimFolder: true }],
+    });
+    open().upsertSession(session("s-plain", { name: "me-26", profile: "home", cwd: "C:/home/me" }));
+    statusInput("s-plain");
+    expect(await run("mail", ["statusline"], {})).toEqual({
+      code: 0,
+      out: ["\u26A0 not beta: hand over via launcher"],
+      err: [],
+    });
+    rawMail("me-26");
+    expect((await run("mail", ["statusline"], {})).out).toEqual([
+      "\u26A0 not beta: hand over via launcher  \u2709 1",
+    ]);
+    open().upsertSession(session("s-beta", { name: "beta", profile: "home", cwd: "C:/home/me" }));
+    statusInput("s-beta");
+    expect(await run("mail", ["statusline"], {})).toEqual(silent);
+  });
+
   test("a bad roles.json or a failing index writes one stderr line with the class only", async () => {
     rawMail();
     statusInput("s-beta");
@@ -1186,6 +1261,63 @@ describe("hub mail wait (asyncRewake doorbell)", () => {
     expect(t).not.toContain("please run");
     expect(holder()).toEqual([]);
     expect(open().mail().get(1)?.state).toBe("queued");
+  });
+
+  test("a headless session (claude -p) is never waited for: exit 0 at once, nothing read", async () => {
+    for (const env of [
+      { CLAUDE_CODE_SESSION_ATTENDED: "0", CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
+      { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }, // a version that sets only the entry point
+      { CLAUDE_CODE_SESSION_ATTENDED: "", CLAUDE_CODE_ENTRYPOINT: "sdk-py" },
+    ]) {
+      hookInput("SessionStart", "s-beta");
+      rawMail();
+      const touched: string[] = [];
+      const r = await wait(() => {}, ["wait"], {
+        env: { CLAUDECODE: "1", ...env },
+        readInput: async () => {
+          touched.push("stdin");
+          return "";
+        },
+        openStore: () => {
+          touched.push("index");
+          return null;
+        },
+      });
+      expect(r).toEqual({ code: 0, out: [], err: [], sleeps: 0 });
+      expect(touched).toEqual([]);
+      expect(existsSync(waiterPath())).toBe(false); // no lease, not even the state file
+    }
+  });
+
+  test("a bad flag is still reported in a headless session", async () => {
+    const r = await wait(() => {}, ["wait", "--max-minutes", "0"], {
+      env: { CLAUDE_CODE_SESSION_ATTENDED: "0", CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
+    });
+    expect(r.code).toBe(0);
+    expect(r.err[0]).toStartWith("hub mail wait: skipped (usage:");
+  });
+
+  test("an attended session still waits (interactive CLI, IDE extensions, --bg, older versions)", async () => {
+    for (const env of [
+      { CLAUDE_CODE_SESSION_ATTENDED: "1", CLAUDE_CODE_ENTRYPOINT: "cli" },
+      { CLAUDE_CODE_SESSION_ATTENDED: "1", CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }, // attended wins
+      { CLAUDE_CODE_SESSION_ATTENDED: "0", CLAUDE_CODE_ENTRYPOINT: "cli" }, // not an SDK run
+      { CLAUDE_CODE_SESSION_ATTENDED: "0" },
+      { CLAUDE_CODE_ENTRYPOINT: "claude-vscode" },
+      { CLAUDE_CODE_ENTRYPOINT: "sdkfoo" },
+      { CLAUDE_CODE_ENTRYPOINT: "SDK-CLI" },
+      {},
+    ]) {
+      hookInput("Stop", "s-beta");
+      const r = await wait(
+        (n) => {
+          if (n === 1) rawMail();
+        },
+        ["wait"],
+        { env },
+      );
+      expect(r.code).toBe(2);
+    }
   });
 
   test("mail already queued when the first waiter starts does not ring; newer mail does", async () => {
