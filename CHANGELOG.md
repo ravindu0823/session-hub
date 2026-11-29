@@ -11,6 +11,9 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Added
 
+- `claimFolder` in `roles.json`: a role can claim its start folder, so an interactive session started there under
+  another name still gets the role's guard, and `hub roles` and the status line warn
+  `⚠ not <role>: hand over via launcher`. Mail stays addressed by name. (#51)
 - `hub guard`: a PreToolUse hook command that applies an optional per-role tool policy from `roles.json` (tools and
   agent types to block, folders writes are limited to, a reason); roles without a policy are never affected, and every
   problem lets the call through. The owner pauses a policy with `hub guard off` from outside Claude Code. (#47)

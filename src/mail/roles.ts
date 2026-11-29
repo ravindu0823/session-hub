@@ -4,7 +4,7 @@
  * session's own name. Role names, profiles and people live only in that local file.
  */
 
-import type { RoleGuard } from "../guard/policy.ts";
+import { type RoleGuard, sameFolder } from "../guard/policy.ts";
 
 /** Lower-case letters, digits, ".", "_" and "-", starting with a letter or digit; 1 to 64 characters. */
 const ROLE_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -60,6 +60,11 @@ export interface RoleEntry {
   questionPrefix: string | null;
   /** Tool policy `hub guard` applies to this role's sessions; null: none. */
   guard: RoleGuard | null;
+  /**
+   * The role claims its `folder`: an interactive session started exactly there gets this role's
+   * guard and a "not <role>" warning when it runs under another name. Never changes its mail role.
+   */
+  claimFolder: boolean;
 }
 
 export interface RolesConfig {
@@ -226,11 +231,18 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
   if (v.gateway !== undefined && typeof v.gateway !== "boolean") {
     throw new RolesConfigError(`"${role}": gateway must be true or false`);
   }
+  if (v.claimFolder !== undefined && typeof v.claimFolder !== "boolean") {
+    throw new RolesConfigError(`"${role}": claimFolder must be true or false`);
+  }
+  const folder = optionalPath(v.folder, role, "folder");
+  if (v.claimFolder === true && folder === null) {
+    throw new RolesConfigError(`"${role}": claimFolder needs a folder`);
+  }
   return {
     role,
     profile,
     sessions,
-    folder: optionalPath(v.folder, role, "folder"),
+    folder,
     brief: optionalPath(v.brief, role, "brief"),
     model: optionalMatch(v.model, MODEL_RE, role, "model"),
     effort,
@@ -240,7 +252,28 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
     telegramChats: nameList(v.telegramChats, role, "telegramChats"),
     questionPrefix: optionalMatch(v.questionPrefix, PREFIX_RE, role, "questionPrefix"),
     guard: parseGuard(v.guard, role),
+    claimFolder: v.claimFolder === true,
   };
+}
+
+/**
+ * No folder is claimed by two roles of one profile (a role without a profile is in every profile),
+ * so a session is claimed by one role at most.
+ */
+function checkClaims(cfg: RolesConfig): void {
+  const claims = cfg.roles.filter((e) => e.claimFolder);
+  const overlap = (a: RoleEntry, b: RoleEntry) =>
+    a.profile === null || b.profile === null || a.profile === b.profile;
+  for (const [i, e] of claims.entries()) {
+    const other = claims
+      .slice(0, i)
+      .find((o) => overlap(o, e) && sameFolder(o.folder ?? "", e.folder ?? ""));
+    if (other !== undefined) {
+      throw new RolesConfigError(
+        `"${e.role}": folder ${e.folder} is already claimed by "${other.role}"`,
+      );
+    }
+  }
 }
 
 /** Every question prefix names one family: the reserved ones and each role's own. */
@@ -291,6 +324,7 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     cfg.reservedPrefixes = list as string[];
   }
   checkPrefixes(cfg);
+  checkClaims(cfg);
   if (json.mail !== undefined) {
     if (!isRecord(json.mail)) throw new RolesConfigError("mail must be an object");
     if (json.mail.expiryHours !== undefined) {
@@ -341,6 +375,40 @@ export function roleOfSession(cfg: RolesConfig, s: { name: string; profile: stri
     };
   }
   return { role: own };
+}
+
+/** What decides a folder claim: the session's start folder and kind, beside its name and profile. */
+export interface PlacedSession {
+  name: string;
+  profile: string;
+  cwd: string;
+  kind: string;
+}
+
+/**
+ * The role that claims the folder an interactive session started in (exactly that folder, not a
+ * subfolder), or null. Background sessions are never claimed: scripts and `claude -p` runs start
+ * in the same folders.
+ */
+export function folderClaimOf(cfg: RolesConfig, s: PlacedSession): RoleEntry | null {
+  if (s.kind !== "interactive") return null;
+  return (
+    cfg.roles.find(
+      (e) =>
+        e.claimFolder &&
+        e.folder !== null &&
+        (e.profile === null || e.profile === s.profile) &&
+        sameFolder(s.cwd, e.folder),
+    ) ?? null
+  );
+}
+
+/** The claiming role when the session runs in its folder under another role (or none); else null. */
+export function wrongNameIn(cfg: RolesConfig, s: PlacedSession): string | null {
+  const claim = folderClaimOf(cfg, s);
+  if (claim === null) return null;
+  const own = roleOfSession(cfg, s);
+  return "role" in own && own.role === claim.role ? null : claim.role;
 }
 
 /** Every role mail may be addressed to: configured ones, the owner, and those of indexed sessions. */

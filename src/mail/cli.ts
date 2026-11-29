@@ -5,11 +5,13 @@ import {
   HUB_ROLE,
   isRoleName,
   OWNER_ROLE,
+  type PlacedSession,
   parseRolesConfig,
   type RoleEntry,
   type RolesConfig,
   RolesConfigError,
   roleOfSession,
+  wrongNameIn,
 } from "./roles.ts";
 import {
   answerAndNotify,
@@ -579,16 +581,28 @@ function bareLine(role: string): RoleLine {
     telegramChats: [],
     questionPrefix: null,
     guard: null,
+    claimFolder: false,
     problems: [],
   };
 }
 
-/** Missing folders and briefs, and chats more than one role lists. */
-function catalogueProblems(roles: readonly RoleEntry[], exists: (p: string) => boolean) {
+/**
+ * Missing folders and briefs, chats more than one role lists, and live interactive sessions that
+ * run in a role's claimed folder under another name (they should hand over through the launcher).
+ */
+function catalogueProblems(
+  cfg: RolesConfig,
+  sessions: readonly PlacedSession[],
+  exists: (p: string) => boolean,
+) {
+  const roles = cfg.roles;
   const byChat = new Map<string, string[]>();
   for (const e of roles) {
     for (const c of new Set(e.telegramChats)) byChat.set(c, [...(byChat.get(c) ?? []), e.role]);
   }
+  const misnamed = sessions
+    .map((x) => ({ name: x.name, claim: wrongNameIn(cfg, x) }))
+    .filter((x) => x.claim !== null);
   const out = new Map<string, string[]>();
   for (const e of roles) {
     const list: string[] = [];
@@ -600,6 +614,13 @@ function catalogueProblems(roles: readonly RoleEntry[], exists: (p: string) => b
         list.push(`telegram chat "${c}" is also listed by role ${others.join(", ")}`);
       }
     }
+    for (const x of misnamed) {
+      if (x.claim !== e.role) continue;
+      const name = cleanText(x.name).replaceAll(/[\r\n]+/g, " ");
+      list.push(
+        `session ${name} runs in this role's folder under another name: hand over via launcher`,
+      );
+    }
     out.set(e.role, list);
   }
   return out;
@@ -609,7 +630,8 @@ async function cmdRoles(c: Ctx, args: readonly string[]): Promise<number> {
   const p = parseArgs(args, { flags: ["json"] });
   const live = liveSessionsByRole(c.store, c.cfg);
   const queued = c.store.mail().queuedByRole();
-  const problems = catalogueProblems(c.cfg.roles, c.d.exists);
+  const liveNow = c.store.sessionIdentities().filter((x) => x.endedAt === null);
+  const problems = catalogueProblems(c.cfg, liveNow, c.d.exists);
   const lines = new Map<string, RoleLine>();
   for (const e of c.cfg.roles) {
     lines.set(e.role, { ...e, live: [], queued: 0, problems: problems.get(e.role) ?? [] });
@@ -635,6 +657,8 @@ async function cmdRoles(c: Ctx, args: readonly string[]): Promise<number> {
       const name = l.sessions.find((s) => !s.includes("*")) ?? l.role;
       c.d.out(`${l.role}: ${l.queued} queued, no live session (start one named ${name})${where}`);
     }
+    for (const problem of l.problems)
+      c.d.out(`  - ${cleanText(problem).replaceAll(/[\r\n]+/g, " ")}`);
   }
   if (out.length === 0 && !p.flags.has("json")) c.d.out("no roles yet");
   return 0;
@@ -733,8 +757,14 @@ async function runMailStatusline(d: MailCliDeps): Promise<number> {
     const cfg = parseRolesConfig(d.readRoles());
     store = d.openStore();
     if (store === null) return 0;
-    const n = openMailOf(store, cfg, store.getSession(sid))?.open.length ?? 0;
-    if (n > 0) d.out(`✉ ${n}`);
+    const s = store.getSession(sid);
+    const n = openMailOf(store, cfg, s)?.open.length ?? 0;
+    const wrong = s === null || s.endedAt !== null ? null : wrongNameIn(cfg, s);
+    const parts = [
+      ...(wrong === null ? [] : [`⚠ not ${wrong}: hand over via launcher`]),
+      ...(n > 0 ? [`✉ ${n}`] : []),
+    ];
+    if (parts.length > 0) d.out(parts.join("  "));
     return 0;
   } catch (e) {
     d.err(`hub mail statusline: skipped (${e instanceof Error ? e.name : "unknown"})`);
