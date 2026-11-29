@@ -93,6 +93,21 @@ export function insideClaudeCode(env: Record<string, string | undefined>): boole
 }
 
 /**
+ * A session nobody is watching: `claude -p` and SDK runs. Measured with Claude Code 2.1.332: a
+ * `claude -p` hook sees CLAUDE_CODE_ENTRYPOINT=sdk-cli and CLAUDE_CODE_SESSION_ATTENDED=0, an
+ * interactive one `cli` and `1`. Both signals are required: an `sdk-*` entry point, and attended
+ * not set to 1 (an interactive host built on the SDK, or a session started from an SDK run's shell,
+ * can inherit the entry point). Background (`--bg`) sessions, IDE extensions and versions that set
+ * neither count as attended, so a headless run on such a version still waits until --max-minutes.
+ */
+export function unattendedSession(env: Record<string, string | undefined>): boolean {
+  return (
+    (env.CLAUDE_CODE_ENTRYPOINT ?? "").startsWith("sdk-") &&
+    env.CLAUDE_CODE_SESSION_ATTENDED !== "1"
+  );
+}
+
+/**
  * The environment without CLAUDECODE and CLAUDE_CODE_* (Windows names match in any case): for the
  * tray, which `hub install` may start from a session's shell but which is never that session.
  */

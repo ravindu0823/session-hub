@@ -118,7 +118,10 @@ scripts/                   build, install/uninstall helpers, Windows report, GUI
   `hub mail wait` reads the same hook input as `hub mail hook` (only `hook_event_name` and `session_id`) and keeps
   `run\waiters\waiters.db` (its own SQLite file, never hub.db: per session a waiter lease, the rung mail ids and
   delivery counts; sessions unseen for 14 days are dropped); its stderr doorbell names only mail ids, kinds and
-  sender roles. A waiter is a `bin\hub.exe` process that can live up to 24 h per session; it exits within a second
+  sender roles. It never waits in an unattended session (an `sdk-*` `CLAUDE_CODE_ENTRYPOINT` and
+  `CLAUDE_CODE_SESSION_ATTENDED` not `1`: `claude -p`, SDK runs), because `claude -p` does not exit while an
+  asyncRewake hook runs.
+  A waiter is a `bin\hub.exe` process that can live up to 24 h per session; it exits within a second
   when `run\daemon.stopped` or `bin\hub.exe.new` exists or hub.db is gone, so install and uninstall can replace or
   remove the exe.
 
