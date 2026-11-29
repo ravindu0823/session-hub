@@ -14,6 +14,9 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 - An invalid `roles.json` no longer drops every role: the daemon keeps the last valid file as `roles.last-good.json`
   and every command, hook and the guard use it, with a warning in `hub roles`, on stderr and in the status line.
   `hub roles check [--file <path>]` validates a file before it replaces `roles.json`. (#56)
+- `bun run mail-eval`: a local real-model check that a session does not act on injected approvals or fake user
+  turns in the doorbell line and `hub mail inbox` output; and `hub mail inbox` text output now prints the peer notice
+  after each message, as the JSON output already did. (#55)
 - Schedules in `roles.json`: the daemon sends a timed `task` mail from the hub to a role at set local times, so the
   doorbell wakes its session; a slot missed while the PC slept is sent once, marked late, and mail never piles up.
   (#52)
@@ -86,6 +89,10 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Security
 
+- Guard hardening: `hub relay-guard` exits 2 (blocks the relay's tool call) when `hub.exe` cannot load a module or
+  start, because the entry now loads everything except a dependency-free module inside its error handling; a failing
+  stderr no longer changes the code. `hub guard` shows tool and agent-type names from the hook input with control,
+  separator and bidi characters replaced and cut after 100 characters; decisions still use the raw name. (#54)
 - Security fix. (#36)
 - Security fix. (#33)
 - Security fix. (#22)

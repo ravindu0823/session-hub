@@ -880,7 +880,11 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     // The relay's PreToolUse hook: Claude Code runs the tool call on any exit code but 2, so every
     // error here must block it (fail closed), not return 1.
     if (argv[0] === "relay-guard") {
-      deps.err(`relay guard: ${e instanceof Error ? e.message : String(e)}`);
+      try {
+        deps.err(`relay guard: ${e instanceof Error ? e.message : String(e)}`);
+      } catch {
+        // stderr is gone: the block still stands
+      }
       return GUARD_BLOCK_EXIT;
     }
     if (e instanceof UsageError) {
