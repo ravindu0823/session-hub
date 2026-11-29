@@ -305,7 +305,12 @@ the newest one, so a `Stop` while a waiter runs replaces it and the older one ex
 `hub mail hook` already named does not ring, and mail that goes back to the queue after its session ended rings
 again. It gives up after `--max-minutes` (default 25, at most 1440), when the session ends, during an install or a
 deliberate daemon stop (it lets go of `hub.exe` within a second, so the install can replace it), on a bad flag or
-on a lasting problem, always with exit 0 and nothing shown to the session. It changes no mail. Add it next to
+on a lasting problem, always with exit 0 and nothing shown to the session. In a session nobody watches (`claude -p`
+and SDK runs: an `sdk-*` `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_CODE_SESSION_ATTENDED` not `1`, as measured with
+Claude Code 2.1.332) it exits 0 at once without reading anything: `claude -p` waits for every `asyncRewake` hook
+before it exits, so a waiter there would hold a scripted run open until `--max-minutes`. Background (`--bg`) and
+IDE sessions keep their doorbell. On a Claude Code version that does not set these variables a headless run still
+waits, so give scripted runs `--setting-sources project,local` or an outer timeout there. It changes no mail. Add it next to
 `hub mail hook`, with a `timeout` (seconds) a little longer than the wait:
 
 ```json
@@ -401,8 +406,20 @@ Names are exact or end in `*` (a prefix). `denyAgents` applies to the Agent tool
 `general-purpose`); a skill that runs in its own subagent goes through the `Skill` tool instead, so name `Skill` in
 `denyTools` (and in the matcher) when that matters. `writeOnlyUnder` limits Edit, Write, MultiEdit and NotebookEdit
 (each by its own path field); paths are compared as text, so a junction inside an allowed folder leads out of it.
-Without `sessions`, a second session named `lead-2` is its own role and is not guarded. `hub guard` is the PreToolUse
-hook that applies it: a denied call is blocked (exit 2) with the reason, which the session sees. Sessions of roles
+Without `sessions`, a second session named `lead-2` is its own role and is not guarded.
+
+With `"claimFolder": true` and a `folder`, the role also claims that folder: an interactive session started exactly
+there (not in a subfolder, and never a background session) gets the role's guard whatever name it runs under, beside
+its own role's guard, and the block message says the folder claim caused it. Its mail role does not change. `hub roles`
+lists it under the claiming role and its status line shows `⚠ not lead: hand over via launcher`, so a session started
+without its role name is noticed; `hub guard status` shows the claimed folder. Limits: the folder is the one Claude
+Code reports for the session; a claim with a `profile` covers that profile only; at most one role per profile claims a
+folder; `\\?\` prefixes are ignored, but short names, junctions and `subst` or mapped drives do not match their target;
+until the daemon has indexed a new session (about a second) the guard lets its calls through. Pausing the session's own
+role leaves the claim's guard on; to let such a session work, pause the claiming role, which pauses it for that role's
+own sessions too.
+
+`hub guard` is the PreToolUse hook that applies it: a denied call is blocked (exit 2) with the reason, which the session sees. Sessions of roles
 without a policy are never affected, and when no role has a policy the hook does not even open the index. Any problem
 (no index, an unknown session, bad input) lets the call through: the guard is a guard rail, not a sandbox, and it does
 not look at shell tools (Bash, PowerShell). A usage error exits 1, never 2, so a mistyped command never blocks a call.
