@@ -13,6 +13,7 @@ import {
   roleOfSession,
   wrongNameIn,
 } from "./roles.ts";
+import { scheduleLines } from "./schedule.ts";
 import {
   answerAndNotify,
   askDecision,
@@ -661,6 +662,10 @@ async function cmdRoles(c: Ctx, args: readonly string[]): Promise<number> {
       c.d.out(`  - ${cleanText(problem).replaceAll(/[\r\n]+/g, " ")}`);
   }
   if (out.length === 0 && !p.flags.has("json")) c.d.out("no roles yet");
+  if (!p.flags.has("json")) {
+    const known = new Set([...c.cfg.roles.map((e) => e.role), ...live.keys()]);
+    for (const line of scheduleLines(c.store, c.cfg, known)) c.d.out(line);
+  }
   return 0;
 }
 

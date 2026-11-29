@@ -283,7 +283,7 @@ describe("mailUpkeep", () => {
     });
     const now = 20 + cfg.ackTimeoutMs;
     const r = mailUpkeep(store, cfg, now);
-    expect(r).toEqual({ expired: 1, requeued: 0, flagged: 2, closed: 0 });
+    expect(r).toEqual({ expired: 1, requeued: 0, flagged: 2, closed: 0, scheduled: 0 });
     const notes = ms.inbox("alpha");
     expect(notes.map((m) => [m.fromRole, m.kind, m.thread])).toEqual([
       ["hub", "fyi", "T-9"],
@@ -300,6 +300,7 @@ describe("mailUpkeep", () => {
       requeued: 0,
       flagged: 0,
       closed: 0,
+      scheduled: 0,
     });
   });
 
@@ -336,7 +337,13 @@ describe("mailUpkeep", () => {
       createdAt: 0,
       expiresAt: 5,
     });
-    expect(mailUpkeep(store, cfg, 10)).toEqual({ expired: 1, requeued: 0, flagged: 0, closed: 0 });
+    expect(mailUpkeep(store, cfg, 10)).toEqual({
+      expired: 1,
+      requeued: 0,
+      flagged: 0,
+      closed: 0,
+      scheduled: 0,
+    });
     expect(ms.inbox("hub", { all: true })).toEqual([]);
   });
 
@@ -354,7 +361,13 @@ describe("mailUpkeep", () => {
     ms.createDecision({ ...base, createdAt: 1 });
     ms.answerDecision("D-0002", "yes", "cli", 5);
     const now = OPEN_DECISION_MAX_MS + 1;
-    expect(mailUpkeep(store, cfg, now)).toEqual({ expired: 0, requeued: 0, flagged: 0, closed: 1 });
+    expect(mailUpkeep(store, cfg, now)).toEqual({
+      expired: 0,
+      requeued: 0,
+      flagged: 0,
+      closed: 1,
+      scheduled: 0,
+    });
     expect(ms.getDecision("D-0001")?.state).toBe("closed");
     expect(ms.getDecision("D-0001")?.closedAt).toBe(now);
     expect(ms.getDecision("D-0002")?.state).toBe("answered");

@@ -413,6 +413,25 @@ describe("hub roles", () => {
     expect(human).toContain("beta: 1 queued, no live session (start one named beta)");
   });
 
+  test("text output lists schedules after the roles; JSON output does not", async () => {
+    roles = JSON.stringify({
+      roles: [{ role: "alpha", profile: "work" }],
+      schedules: [
+        { id: "monitor", to: "alpha", at: ["09:03"], body: "check" },
+        { id: "lost", to: "nobody", at: ["10:00"], body: "check" },
+        { id: "Bad" },
+      ],
+    });
+    const out = (await run("roles", [], {})).out;
+    expect(out).toContain("schedule monitor to alpha at 09:03; never sent");
+    expect(out.join("\n")).toContain(
+      "schedule lost to nobody at 10:00; never sent; no role nobody",
+    );
+    expect(out.join("\n")).toContain('schedule problem: schedule "?"');
+    const json = (await run("roles", ["--json"], {})).out;
+    expect(json.join("\n")).not.toContain("schedule");
+  });
+
   test("returns the catalogue fields and flags missing paths and shared chats as problems", async () => {
     roles = JSON.stringify({
       roles: [
