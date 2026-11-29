@@ -65,6 +65,8 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Changed
 
+- `hub mail hook` no longer waits for the session to be indexed on SessionStart in a headless `claude -p` run;
+  an indexed session still gets its mail line. (#68)
 - `hub mail wait` forgets a session's doorbell records after 7 days unseen (the index's retention window) instead
   of 14. (#53)
 - Waiting items already answered are hidden in the tray and the TUI instead of shown dimmed; an answered

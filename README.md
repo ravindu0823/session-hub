@@ -289,9 +289,16 @@ file.
 `UserPromptSubmit`. It reads the hook input, finds the session's role and, when that role has open mail, adds one
 line of context naming the ids, kinds and sender roles (never the text; a sender that is not a valid role name shows
 as unknown, owner and hub mail as unverified) and the command that reads them. With no mail it prints nothing. A
+<<<<<<< HEAD
 SessionStart call waits up to 5 s for the daemon to index the new session; UserPromptSubmit never waits. It changes
 nothing and always exits 0, so it never blocks a prompt; an unexpected failure (an older index, an unreadable
 `hub.db`) writes one stderr line with the error class only. It does not wake an idle session: for that, use `hub mail wait`
+=======
+SessionStart call waits up to 5 s for the daemon to index the new session, except in a session nobody watches
+(`claude -p` and SDK runs, detected as for `hub mail wait` below); UserPromptSubmit never waits. It changes nothing
+and always exits 0, so it never blocks a prompt; an unexpected failure (an older index, a bad `roles.json`)
+writes one stderr line with the error class only. It does not wake an idle session: for that, use `hub mail wait`
+>>>>>>> origin/main
 (below) or run `hub mail follow` under a monitor. Install a build that has `hub mail hook` before you add it, then add it to each profile's
 `settings.json` (use the installed path of `hub.exe`):
 

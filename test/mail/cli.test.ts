@@ -1042,6 +1042,41 @@ describe("hub mail hook: review fixes", () => {
     expect(clock - t0).toBeLessThanOrEqual(5_000);
   });
 
+  test("SessionStart in a headless run (claude -p) does not wait for the index", async () => {
+    let sleeps = 0;
+    const counting = {
+      sleep: async (ms: number) => {
+        clock += ms;
+        sleeps++;
+      },
+    };
+    const headless = { CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0" };
+    for (const env of [headless, { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }]) {
+      hookInput("SessionStart", "s-unknown");
+      expect(await run("mail", ["hook"], env, counting)).toEqual({ code: 0, out: [], err: [] });
+    }
+    expect(sleeps).toBe(0);
+    rawMail("alpha"); // an indexed session still gets its mail line
+    hookInput("SessionStart", "s-beta");
+    const r = await run("mail", ["hook"], { ...headless, ...BETA }, counting);
+    expect(r.out).toHaveLength(1);
+    expect(sleeps).toBe(0);
+  });
+
+  test("an SDK-built host that is attended keeps the SessionStart wait", async () => {
+    let sleeps = 0;
+    const counting = {
+      sleep: async (ms: number) => {
+        clock += ms;
+        sleeps++;
+      },
+    };
+    hookInput("SessionStart", "s-unknown");
+    const env = { CLAUDE_CODE_ENTRYPOINT: "sdk-ts", CLAUDE_CODE_SESSION_ATTENDED: "1" };
+    await run("mail", ["hook"], env, counting);
+    expect(sleeps).toBeGreaterThan(0);
+  });
+
   test("a session that matches no role, or two roles, gets nothing", async () => {
     rawMail("alpha");
     open().upsertSession(session("s-gamma", { name: "gamma", profile: "home" }));
