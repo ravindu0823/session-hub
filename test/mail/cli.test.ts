@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type MailCliDeps, runMailCli } from "../../src/mail/cli";
@@ -1153,6 +1153,63 @@ describe("hub mail wait (asyncRewake doorbell)", () => {
     expect(t).not.toContain("please run");
     expect(holder()).toEqual([]);
     expect(open().mail().get(1)?.state).toBe("queued");
+  });
+
+  test("a headless session (claude -p) is never waited for: exit 0 at once, nothing read", async () => {
+    for (const env of [
+      { CLAUDE_CODE_SESSION_ATTENDED: "0", CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
+      { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }, // a version that sets only the entry point
+      { CLAUDE_CODE_SESSION_ATTENDED: "", CLAUDE_CODE_ENTRYPOINT: "sdk-py" },
+    ]) {
+      hookInput("SessionStart", "s-beta");
+      rawMail();
+      const touched: string[] = [];
+      const r = await wait(() => {}, ["wait"], {
+        env: { CLAUDECODE: "1", ...env },
+        readInput: async () => {
+          touched.push("stdin");
+          return "";
+        },
+        openStore: () => {
+          touched.push("index");
+          return null;
+        },
+      });
+      expect(r).toEqual({ code: 0, out: [], err: [], sleeps: 0 });
+      expect(touched).toEqual([]);
+      expect(existsSync(waiterPath())).toBe(false); // no lease, not even the state file
+    }
+  });
+
+  test("a bad flag is still reported in a headless session", async () => {
+    const r = await wait(() => {}, ["wait", "--max-minutes", "0"], {
+      env: { CLAUDE_CODE_SESSION_ATTENDED: "0", CLAUDE_CODE_ENTRYPOINT: "sdk-cli" },
+    });
+    expect(r.code).toBe(0);
+    expect(r.err[0]).toStartWith("hub mail wait: skipped (usage:");
+  });
+
+  test("an attended session still waits (interactive CLI, IDE extensions, --bg, older versions)", async () => {
+    for (const env of [
+      { CLAUDE_CODE_SESSION_ATTENDED: "1", CLAUDE_CODE_ENTRYPOINT: "cli" },
+      { CLAUDE_CODE_SESSION_ATTENDED: "1", CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }, // attended wins
+      { CLAUDE_CODE_SESSION_ATTENDED: "0", CLAUDE_CODE_ENTRYPOINT: "cli" }, // not an SDK run
+      { CLAUDE_CODE_SESSION_ATTENDED: "0" },
+      { CLAUDE_CODE_ENTRYPOINT: "claude-vscode" },
+      { CLAUDE_CODE_ENTRYPOINT: "sdkfoo" },
+      { CLAUDE_CODE_ENTRYPOINT: "SDK-CLI" },
+      {},
+    ]) {
+      hookInput("Stop", "s-beta");
+      const r = await wait(
+        (n) => {
+          if (n === 1) rawMail();
+        },
+        ["wait"],
+        { env },
+      );
+      expect(r.code).toBe(2);
+    }
   });
 
   test("mail already queued when the first waiter starts does not ring; newer mail does", async () => {

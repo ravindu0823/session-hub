@@ -22,6 +22,7 @@ import {
   parseMailId,
   resolveCaller,
   sendMail,
+  unattendedSession,
 } from "./service.ts";
 import {
   type DecisionRow,
@@ -855,6 +856,9 @@ async function runMailWait(d: MailCliDeps, args: readonly string[]): Promise<num
     d.err("hub mail wait: skipped (usage: hub mail wait [--max-minutes <1-1440>])");
     return 0;
   }
+  // `claude -p` waits for every asyncRewake hook before it exits: a waiter there would hold a
+  // scripted run open until --max-minutes (up to 24 h). Nobody reads a doorbell in such a session.
+  if (unattendedSession(d.env)) return 0;
   const call = await readHookInput(d, WAIT_EVENTS);
   if (call === null || d.openWaiter === undefined) return 0;
   const openWaiter = d.openWaiter;

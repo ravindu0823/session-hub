@@ -61,6 +61,8 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Fixed
 
+- `hub mail wait` exits at once in sessions nobody watches (`claude -p`, SDK runs). Before, a headless run with the
+  doorbell hook in its settings could not exit until the waiter's time limit, up to 24 hours. (#50)
 - The daemon tests date their transcript fixtures from the test clock; fixed dates fell out of the
   seven-day window and were purged, failing ten tests from 2026-11-20. (#27)
 - After `/compact`, the compaction summary and local command output were indexed as the owner's

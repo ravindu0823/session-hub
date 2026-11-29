@@ -305,7 +305,12 @@ the newest one, so a `Stop` while a waiter runs replaces it and the older one ex
 `hub mail hook` already named does not ring, and mail that goes back to the queue after its session ended rings
 again. It gives up after `--max-minutes` (default 25, at most 1440), when the session ends, during an install or a
 deliberate daemon stop (it lets go of `hub.exe` within a second, so the install can replace it), on a bad flag or
-on a lasting problem, always with exit 0 and nothing shown to the session. It changes no mail. Add it next to
+on a lasting problem, always with exit 0 and nothing shown to the session. In a session nobody watches (`claude -p`
+and SDK runs: an `sdk-*` `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_CODE_SESSION_ATTENDED` not `1`, as measured with
+Claude Code 2.1.332) it exits 0 at once without reading anything: `claude -p` waits for every `asyncRewake` hook
+before it exits, so a waiter there would hold a scripted run open until `--max-minutes`. Background (`--bg`) and
+IDE sessions keep their doorbell. On a Claude Code version that does not set these variables a headless run still
+waits, so give scripted runs `--setting-sources project,local` or an outer timeout there. It changes no mail. Add it next to
 `hub mail hook`, with a `timeout` (seconds) a little longer than the wait:
 
 ```json
