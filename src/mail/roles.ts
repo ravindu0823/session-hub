@@ -4,7 +4,8 @@
  * session's own name. Role names, profiles and people live only in that local file.
  */
 
-import type { RoleGuard } from "../guard/policy.ts";
+import { type RoleGuard, sameFolder } from "../guard/policy.ts";
+import { maskSecrets } from "../security/mask.ts";
 
 /** Lower-case letters, digits, ".", "_" and "-", starting with a letter or digit; 1 to 64 characters. */
 const ROLE_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -60,12 +61,21 @@ export interface RoleEntry {
   questionPrefix: string | null;
   /** Tool policy `hub guard` applies to this role's sessions; null: none. */
   guard: RoleGuard | null;
+  /**
+   * The role claims its `folder`: an interactive session started exactly there gets this role's
+   * guard and a "not <role>" warning when it runs under another name. Never changes its mail role.
+   */
+  claimFolder: boolean;
 }
 
 export interface RolesConfig {
   roles: RoleEntry[];
   /** Question prefixes in use by families with no catalogue entry; no role may take them. */
   reservedPrefixes: string[];
+  /** Timed mail the daemon sends from the hub to a role (`schedules` in roles.json). */
+  schedules: Schedule[];
+  /** Why schedules were dropped (never their body); the rest of the file still loads. */
+  scheduleProblems: string[];
   /** How long queued mail waits for its role before it expires. */
   expiryMs: number;
   /** How long delivered mail may stay unacknowledged before its sender is told. */
@@ -193,7 +203,9 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
   if (!isRecord(v)) throw new RolesConfigError("each entry in roles must be an object");
   const role = v.role;
   if (typeof role !== "string" || !isRoleName(role)) {
-    throw new RolesConfigError(`"${String(role)}" is not a role name (a-z, 0-9, ".", "_", "-")`);
+    // Echo at most 64 characters: the message reaches stderr and session transcripts.
+    const shown = typeof role === "string" ? [...role].slice(0, 64).join("") : typeof role;
+    throw new RolesConfigError(`"${shown}" is not a role name (a-z, 0-9, ".", "_", "-")`);
   }
   if (isReservedRole(role)) throw new RolesConfigError(`"${role}" is reserved`);
   if (seen.has(role)) throw new RolesConfigError(`"${role}" is listed twice`);
@@ -226,11 +238,18 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
   if (v.gateway !== undefined && typeof v.gateway !== "boolean") {
     throw new RolesConfigError(`"${role}": gateway must be true or false`);
   }
+  if (v.claimFolder !== undefined && typeof v.claimFolder !== "boolean") {
+    throw new RolesConfigError(`"${role}": claimFolder must be true or false`);
+  }
+  const folder = optionalPath(v.folder, role, "folder");
+  if (v.claimFolder === true && folder === null) {
+    throw new RolesConfigError(`"${role}": claimFolder needs a folder`);
+  }
   return {
     role,
     profile,
     sessions,
-    folder: optionalPath(v.folder, role, "folder"),
+    folder,
     brief: optionalPath(v.brief, role, "brief"),
     model: optionalMatch(v.model, MODEL_RE, role, "model"),
     effort,
@@ -240,7 +259,28 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
     telegramChats: nameList(v.telegramChats, role, "telegramChats"),
     questionPrefix: optionalMatch(v.questionPrefix, PREFIX_RE, role, "questionPrefix"),
     guard: parseGuard(v.guard, role),
+    claimFolder: v.claimFolder === true,
   };
+}
+
+/**
+ * No folder is claimed by two roles of one profile (a role without a profile is in every profile),
+ * so a session is claimed by one role at most.
+ */
+function checkClaims(cfg: RolesConfig): void {
+  const claims = cfg.roles.filter((e) => e.claimFolder);
+  const overlap = (a: RoleEntry, b: RoleEntry) =>
+    a.profile === null || b.profile === null || a.profile === b.profile;
+  for (const [i, e] of claims.entries()) {
+    const other = claims
+      .slice(0, i)
+      .find((o) => overlap(o, e) && sameFolder(o.folder ?? "", e.folder ?? ""));
+    if (other !== undefined) {
+      throw new RolesConfigError(
+        `"${e.role}": folder ${e.folder} is already claimed by "${other.role}"`,
+      );
+    }
+  }
 }
 
 /** Every question prefix names one family: the reserved ones and each role's own. */
@@ -269,6 +309,8 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     reservedPrefixes: [],
     expiryMs: DEFAULT_EXPIRY_MS,
     ackTimeoutMs: DEFAULT_ACK_TIMEOUT_MS,
+    schedules: [],
+    scheduleProblems: [],
   };
   if (text === null) return cfg;
   let json: unknown;
@@ -291,6 +333,12 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     cfg.reservedPrefixes = list as string[];
   }
   checkPrefixes(cfg);
+  checkClaims(cfg);
+  if (json.schedules !== undefined) {
+    const s = parseSchedules(json.schedules);
+    cfg.schedules = s.schedules;
+    cfg.scheduleProblems = s.problems;
+  }
   if (json.mail !== undefined) {
     if (!isRecord(json.mail)) throw new RolesConfigError("mail must be an object");
     if (json.mail.expiryHours !== undefined) {
@@ -307,6 +355,100 @@ export function parseRolesConfig(text: string | null): RolesConfig {
     }
   }
   return cfg;
+}
+
+/** Mail the daemon sends from the hub to role `to` at each local `HH:MM` in `at`. */
+export interface Schedule {
+  id: string;
+  to: string;
+  at: string[];
+  body: string;
+}
+
+const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const MAX_SCHEDULES = 20;
+const MAX_SLOTS = 24;
+const MAX_SCHEDULE_BODY = 2_000;
+
+/**
+ * Schedules are read leniently: a bad one is dropped with a problem line (never its body), so a typo
+ * in one schedule never makes the whole roles file invalid (which would switch every guard off).
+ */
+function parseSchedules(v: unknown): { schedules: Schedule[]; problems: string[] } {
+  if (!Array.isArray(v) || v.length > MAX_SCHEDULES) {
+    return { schedules: [], problems: [`schedules must be a list of up to ${MAX_SCHEDULES}`] };
+  }
+  const seen = new Set<string>();
+  const schedules: Schedule[] = [];
+  const problems: string[] = [];
+  for (const e of v) {
+    try {
+      const s = parseSchedule(e, seen);
+      seen.add(s.id);
+      schedules.push(s);
+    } catch (err) {
+      problems.push(
+        err instanceof RolesConfigError
+          ? err.message.replace(/^roles\.json: /, "")
+          : "bad schedule",
+      );
+    }
+  }
+  return { schedules, problems };
+}
+
+/** A body may hold printable text, tab and line breaks; no C0/C1 controls or bidi marks. */
+function refusedInBody(body: string): boolean {
+  for (const ch of body) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c === 0x09 || c === 0x0a) continue;
+    if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) return true;
+    if (c === 0x200e || c === 0x200f || (c >= 0x202a && c <= 0x202e)) return true;
+    if (c >= 0x2066 && c <= 0x2069) return true;
+  }
+  return false;
+}
+
+function parseSchedule(e: unknown, seen: ReadonlySet<string>): Schedule {
+  {
+    // \r is refused with the other controls: a body line break is \n only.
+    if (!isRecord(e)) throw new RolesConfigError("each schedule must be an object");
+    const { id, to, at, body } = e;
+    if (typeof id !== "string" || !isRoleName(id) || seen.has(id)) {
+      const shown = typeof id === "string" && isRoleName(id) ? id : "?";
+      throw new RolesConfigError(
+        `schedule "${shown}": id must be a unique name (a-z, 0-9, ".", "_", "-")`,
+      );
+    }
+    if (typeof to !== "string" || !isRoleName(to) || isReservedRole(to)) {
+      throw new RolesConfigError(`schedule "${id}": to must be a role name, not owner or hub`);
+    }
+    if (
+      !Array.isArray(at) ||
+      at.length === 0 ||
+      at.length > MAX_SLOTS ||
+      !at.every((t) => typeof t === "string" && HHMM_RE.test(t)) ||
+      new Set(at).size !== at.length
+    ) {
+      throw new RolesConfigError(
+        `schedule "${id}": at must be 1 to ${MAX_SLOTS} different HH:MM times`,
+      );
+    }
+    if (
+      typeof body !== "string" ||
+      body.trim() === "" ||
+      body.length > MAX_SCHEDULE_BODY ||
+      refusedInBody(body)
+    ) {
+      throw new RolesConfigError(
+        `schedule "${id}": body must be 1 to ${MAX_SCHEDULE_BODY} characters of text`,
+      );
+    }
+    if (maskSecrets(body) !== body) {
+      throw new RolesConfigError(`schedule "${id}": body looks like it holds a secret`);
+    }
+    return { id, to, at: at as string[], body };
+  }
 }
 
 export type RoleResult = { role: string } | { error: string };
@@ -343,6 +485,40 @@ export function roleOfSession(cfg: RolesConfig, s: { name: string; profile: stri
   return { role: own };
 }
 
+/** What decides a folder claim: the session's start folder and kind, beside its name and profile. */
+export interface PlacedSession {
+  name: string;
+  profile: string;
+  cwd: string;
+  kind: string;
+}
+
+/**
+ * The role that claims the folder an interactive session started in (exactly that folder, not a
+ * subfolder), or null. Background sessions are never claimed: scripts and `claude -p` runs start
+ * in the same folders.
+ */
+export function folderClaimOf(cfg: RolesConfig, s: PlacedSession): RoleEntry | null {
+  if (s.kind !== "interactive") return null;
+  return (
+    cfg.roles.find(
+      (e) =>
+        e.claimFolder &&
+        e.folder !== null &&
+        (e.profile === null || e.profile === s.profile) &&
+        sameFolder(s.cwd, e.folder),
+    ) ?? null
+  );
+}
+
+/** The claiming role when the session runs in its folder under another role (or none); else null. */
+export function wrongNameIn(cfg: RolesConfig, s: PlacedSession): string | null {
+  const claim = folderClaimOf(cfg, s);
+  if (claim === null) return null;
+  const own = roleOfSession(cfg, s);
+  return "role" in own && own.role === claim.role ? null : claim.role;
+}
+
 /** Every role mail may be addressed to: configured ones, the owner, and those of indexed sessions. */
 export function knownRoles(
   cfg: RolesConfig,
@@ -356,25 +532,171 @@ export function knownRoles(
   return out;
 }
 
+/** The last valid roles file text, kept by the daemon (`roles.last-good.json` in the data folder). */
+/** The last good copy's text and when it was saved (null when unknown). */
+export interface LastGoodText {
+  text: string;
+  savedAt: number | null;
+}
+
+export interface LastGoodCopy {
+  read(): LastGoodText | null;
+  write(text: string): void;
+  /** Deletes the copy; a missing copy is not an error. */
+  remove(): void;
+}
+
 /**
- * For the daemon: reads the roles file on every call. An invalid or unreadable file gives the default
- * timings and no roles, and `warn("roles_invalid")` runs once until the file is valid (or gone) again.
- * The warning carries no file content.
+ * Loader calls in a row with no roles.json before the daemon deletes the last good copy: the
+ * owner removed the file on purpose, and a later typo must not bring the old roles back. Not on the
+ * first call, since some editors save by deleting and writing again.
+ */
+export const COPY_DROP_AFTER_MISSES = 3;
+
+/**
+ * For the daemon: reads the roles file on every call. A valid file is kept as the last good copy
+ * (written only when its text changes). An invalid or unreadable file gives the last good copy, or
+ * the default timings and no roles when there is none, and `warn("roles_invalid")` runs once until
+ * the file is valid (or gone) again. A failed copy write never changes the result: it warns
+ * `roles_copy_failed` once and is retried on the next call. No warning carries file content.
  */
 export function rolesLoader(
   read: () => string | null,
   warn: (event: string) => void,
+  lastGood?: LastGoodCopy,
 ): () => RolesConfig {
   let warned = false;
+  let copyWarned = false;
+  let kept: string | null = null;
+  let misses = 0;
   return () => {
+    let text: string | null;
+    let cfg: RolesConfig;
     try {
-      const cfg = parseRolesConfig(read());
-      warned = false;
-      return cfg;
+      text = read();
+      cfg = parseRolesConfig(text);
     } catch {
       if (!warned) warn("roles_invalid");
       warned = true;
-      return parseRolesConfig(null);
+      misses = 0;
+      return lastGood === undefined
+        ? parseRolesConfig(null)
+        : fromLastGood("invalid", () => lastGood.read()).cfg;
     }
+    warned = false;
+    if (lastGood === undefined) return cfg;
+    try {
+      if (text === null) {
+        if (++misses === COPY_DROP_AFTER_MISSES) {
+          lastGood.remove();
+          kept = null;
+        }
+      } else {
+        misses = 0;
+        if (text !== kept) {
+          if (lastGood.read()?.text !== text) lastGood.write(text);
+          kept = text;
+        }
+      }
+      copyWarned = false;
+    } catch {
+      if (!copyWarned) warn("roles_copy_failed");
+      copyWarned = true;
+      if (text === null) misses--; // retry the delete next time
+    }
+    return cfg;
   };
+}
+
+/** Where the roles in use came from: the live file (or none), the last good copy, or nothing. */
+export type RolesSource = "live" | "last-good" | "none";
+
+export interface LoadedRoles {
+  cfg: RolesConfig;
+  source: RolesSource;
+  /** Why the live file was not used (no file content), or null. */
+  error: string | null;
+  /** When the last good copy in use was saved, or null. */
+  copySavedAt: number | null;
+}
+
+/** Where readers get roles.json and the daemon's last good copy from. */
+export interface RolesFiles {
+  readRoles(): string | null;
+  readRolesLastGood?(): LastGoodText | null;
+}
+
+/** The roles in use for a command, hook or view: see readRoles. */
+export function rolesOf(d: RolesFiles): LoadedRoles {
+  return readRoles(
+    () => d.readRoles(),
+    () => d.readRolesLastGood?.() ?? null,
+  );
+}
+
+const MAX_ERROR_CHARS = 200;
+
+/**
+ * The roles in use: the live file when it is valid (or missing: no roles), else the last good copy
+ * the daemon kept, else no roles. Readers never throw for a bad roles file: one typo must not switch
+ * a guard off (the last good copy keeps it) or stop mail. With no usable copy there are no roles, so
+ * guards do not apply; callers show `error` so it is noticed.
+ */
+export function loadRoles(
+  live: string | null,
+  readLastGood: () => LastGoodText | null,
+): LoadedRoles {
+  try {
+    return { cfg: parseRolesConfig(live), source: "live", error: null, copySavedAt: null };
+  } catch (e) {
+    return fromLastGood(
+      e instanceof RolesConfigError ? e.message : "roles.json: unreadable",
+      readLastGood,
+    );
+  }
+}
+
+/** loadRoles for readers: a live file that cannot be read counts as invalid too. */
+export function readRoles(
+  readLive: () => string | null,
+  readLastGood: () => LastGoodText | null,
+): LoadedRoles {
+  let live: string | null;
+  try {
+    live = readLive();
+  } catch {
+    return fromLastGood("roles.json: unreadable", readLastGood);
+  }
+  return loadRoles(live, readLastGood);
+}
+
+function fromLastGood(raw: string, readLastGood: () => LastGoodText | null): LoadedRoles {
+  const error =
+    [...raw].length > MAX_ERROR_CHARS ? `${[...raw].slice(0, MAX_ERROR_CHARS).join("")}…` : raw;
+  try {
+    const copy = readLastGood();
+    if (copy !== null) {
+      return {
+        cfg: parseRolesConfig(copy.text),
+        source: "last-good",
+        error,
+        copySavedAt: copy.savedAt,
+      };
+    }
+  } catch {
+    // no usable copy
+  }
+  return { cfg: parseRolesConfig(null), source: "none", error, copySavedAt: null };
+}
+
+/** One line on a bad roles file, or null when the live file is in use. */
+export function rolesWarning(r: LoadedRoles): string | null {
+  if (r.source === "live") return null;
+  if (r.source === "none")
+    return `roles.json invalid (${r.error}): no last good copy, no guard applies`;
+  const saved =
+    r.copySavedAt === null
+      ? ""
+      : ` saved ${new Date(r.copySavedAt).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return `roles.json invalid (${r.error}): using the last good copy${saved}`;
 }

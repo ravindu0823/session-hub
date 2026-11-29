@@ -13,6 +13,18 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 - Threat model in `docs/threat-model/session-hub.md`: assets, actors, data flow with trust boundaries, and STRIDE
   threats with their mitigations and residual risks for the relay, mail, hooks, the guard and stored data. (#58)
+- An invalid `roles.json` no longer drops every role: the daemon keeps the last valid file as `roles.last-good.json`
+  and every command, hook and the guard use it, with a warning in `hub roles`, on stderr and in the status line.
+  `hub roles check [--file <path>]` validates a file before it replaces `roles.json`. (#56)
+- `bun run mail-eval`: a local real-model check that a session does not act on injected approvals or fake user
+  turns in the doorbell line and `hub mail inbox` output; and `hub mail inbox` text output now prints the peer notice
+  after each message, as the JSON output already did. (#55)
+- Schedules in `roles.json`: the daemon sends a timed `task` mail from the hub to a role at set local times, so the
+  doorbell wakes its session; a slot missed while the PC slept is sent once, marked late, and mail never piles up.
+  (#52)
+- `claimFolder` in `roles.json`: a role can claim its start folder, so an interactive session started there under
+  another name still gets the role's guard, and `hub roles` and the status line warn
+  `⚠ not <role>: hand over via launcher`. Mail stays addressed by name. (#51)
 - `hub guard`: a PreToolUse hook command that applies an optional per-role tool policy from `roles.json` (tools and
   agent types to block, folders writes are limited to, a reason); roles without a policy are never affected, and every
   problem lets the call through. The owner pauses a policy with `hub guard off` from outside Claude Code. (#47)
@@ -55,6 +67,10 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Changed
 
+- `hub mail hook` no longer waits for the session to be indexed on SessionStart in a headless `claude -p` run;
+  an indexed session still gets its mail line. (#68)
+- `hub mail wait` forgets a session's doorbell records after 7 days unseen (the index's retention window) instead
+  of 14. (#53)
 - Waiting items already answered are hidden in the tray and the TUI instead of shown dimmed; an answered
   item whose answer box still holds text stays in view. (#18)
 - `hub uninstall` deletes the data folder by default; `--keep-data` keeps it. (#11)
@@ -63,6 +79,8 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Fixed
 
+- `hub mail wait` exits at once in sessions nobody watches (`claude -p`, SDK runs). Before, a headless run with the
+  doorbell hook in its settings could not exit until the waiter's time limit, up to 24 hours. (#50)
 - The daemon tests date their transcript fixtures from the test clock; fixed dates fell out of the
   seven-day window and were purged, failing ten tests from 2026-11-20. (#27)
 - After `/compact`, the compaction summary and local command output were indexed as the owner's
@@ -75,6 +93,10 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Security
 
+- Guard hardening: `hub relay-guard` exits 2 (blocks the relay's tool call) when `hub.exe` cannot load a module or
+  start, because the entry now loads everything except a dependency-free module inside its error handling; a failing
+  stderr no longer changes the code. `hub guard` shows tool and agent-type names from the hook input with control,
+  separator and bidi characters replaced and cut after 100 characters; decisions still use the raw name. (#54)
 - Security fix. (#36)
 - Security fix. (#33)
 - Security fix. (#22)

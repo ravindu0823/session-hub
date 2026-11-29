@@ -8,6 +8,7 @@ import {
   type RolesConfig,
   roleOfSession,
 } from "./roles.ts";
+import { fireSchedules, localOffset, type OffsetOf } from "./schedule.ts";
 import {
   type AnswerResult,
   type DecisionRow,
@@ -90,6 +91,21 @@ function looksSecret(text: string): boolean {
 /** True when this process runs inside a Claude Code session (its Bash tool, a hook, a Monitor). */
 export function insideClaudeCode(env: Record<string, string | undefined>): boolean {
   return Boolean(env.CLAUDE_CODE_SESSION_ID || env.CLAUDECODE);
+}
+
+/**
+ * A session nobody is watching: `claude -p` and SDK runs. Measured with Claude Code 2.1.332: a
+ * `claude -p` hook sees CLAUDE_CODE_ENTRYPOINT=sdk-cli and CLAUDE_CODE_SESSION_ATTENDED=0, an
+ * interactive one `cli` and `1`. Both signals are required: an `sdk-*` entry point, and attended
+ * not set to 1 (an interactive host built on the SDK, or a session started from an SDK run's shell,
+ * can inherit the entry point). Background (`--bg`) sessions, IDE extensions and versions that set
+ * neither count as attended, so a headless run on such a version still waits until --max-minutes.
+ */
+export function unattendedSession(env: Record<string, string | undefined>): boolean {
+  return (
+    (env.CLAUDE_CODE_ENTRYPOINT ?? "").startsWith("sdk-") &&
+    env.CLAUDE_CODE_SESSION_ATTENDED !== "1"
+  );
 }
 
 /**
@@ -335,6 +351,8 @@ export interface UpkeepResult {
   requeued: number;
   flagged: number;
   closed: number;
+  /** Mails sent by schedules in this pass. */
+  scheduled: number;
 }
 
 /** An open decision nobody answered is closed after this long, so retention can remove it (PII-03). */
@@ -344,9 +362,15 @@ export const OPEN_DECISION_MAX_MS = 30 * 86_400_000;
  * The daemon's pass: delivered mail of ended sessions goes back to the queue; queued mail past its
  * expiry expires; delivered mail unacknowledged after the timeout is flagged; an open decision older
  * than OPEN_DECISION_MAX_MS is closed. Expired and flagged mail each tell their sender once, and a
- * closed decision its role, by mail from the hub (never about the hub's own mail).
+ * closed decision its role, by mail from the hub (never about the hub's own mail). Then each schedule
+ * whose slot is due sends its mail (`fireSchedules`).
  */
-export function mailUpkeep(store: Store, cfg: RolesConfig, now: number): UpkeepResult {
+export function mailUpkeep(
+  store: Store,
+  cfg: RolesConfig,
+  now: number,
+  offsetOf: OffsetOf = localOffset,
+): UpkeepResult {
   const mail = store.mail();
   return store.tx(() => {
     const requeued = mail.requeueEnded();
@@ -392,11 +416,13 @@ export function mailUpkeep(store: Store, cfg: RolesConfig, now: number): UpkeepR
         expiresAt: now + cfg.expiryMs,
       });
     }
+    const scheduled = fireSchedules(store, cfg, now, offsetOf);
     return {
       expired: expired.length,
       requeued: requeued.length,
       flagged: flagged.length,
       closed: closed.length,
+      scheduled,
     };
   });
 }

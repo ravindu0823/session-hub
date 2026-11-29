@@ -1,4 +1,11 @@
-import { isRoleName, parseRolesConfig, roleOfSession } from "../mail/roles.ts";
+import {
+  folderClaimOf,
+  isRoleName,
+  type LastGoodText,
+  roleOfSession,
+  rolesOf,
+  rolesWarning,
+} from "../mail/roles.ts";
 import { insideClaudeCode } from "../mail/service.ts";
 import type { Store } from "../store/db.ts";
 import { blockReason, type GuardCall } from "./policy.ts";
@@ -7,6 +14,8 @@ import { blockReason, type GuardCall } from "./policy.ts";
 export interface GuardDeps {
   openStore(): Store | null;
   readRoles(): string | null;
+  /** The last valid roles.json the daemon kept, or null when there is none. */
+  readRolesLastGood?(): LastGoodText | null;
   env: Record<string, string | undefined>;
   now(): number;
   out(line: string): void;
@@ -92,24 +101,41 @@ async function runHook(d: GuardDeps): Promise<number> {
   try {
     const call = readCall(await d.readInput("-"));
     if (call === null) return 0;
-    const cfg = parseRolesConfig(d.readRoles());
+    const loaded = rolesOf(d);
+    if (loaded.source === "none") {
+      // Still fail open, but leave a trace in the session: every policy is off until it is fixed.
+      d.err("hub guard: roles.json invalid and no last good copy: no guard applies");
+      return 0;
+    }
+    const cfg = loaded.cfg;
     if (!cfg.roles.some((r) => r.guard !== null)) return 0; // no policy anywhere: no index read
     store = d.openStore();
     if (store === null) return 0;
     const s = store.getSession(call.sid);
     if (s === null) return 0;
+    // The session's own role, then the role that claims the folder it started in: a session in
+    // a claimed folder is guarded whatever name it runs under (both guards apply).
     const r = roleOfSession(cfg, s);
-    if ("error" in r) return 0;
-    const guard = cfg.roles.find((e) => e.role === r.role)?.guard ?? null;
-    if (guard === null) return 0;
-    if ((readOff(d).get(r.role) ?? 0) > d.now()) return 0;
-    const reason = blockReason(guard, call);
-    if (reason === null) return 0;
-    d.err(
-      `hub guard: blocked for role ${r.role}: ${reason}. ` +
-        "If the owner wants it done here anyway, ask the owner; do not work around this block.",
-    );
-    return 2;
+    const names = new Set<string>("role" in r ? [r.role] : []);
+    const claim = folderClaimOf(cfg, s);
+    if (claim !== null) names.add(claim.role);
+    const off = readOff(d);
+    for (const role of names) {
+      const guard = cfg.roles.find((e) => e.role === role)?.guard ?? null;
+      if (guard === null || (off.get(role) ?? 0) > d.now()) continue;
+      const reason = blockReason(guard, call);
+      if (reason === null) continue;
+      const byClaim =
+        "role" in r && r.role === role
+          ? ""
+          : ` (this session started in the folder role ${role} claims; start ${role} through the launcher)`;
+      d.err(
+        `hub guard: blocked for role ${role}: ${reason}${byClaim}. ` +
+          "If the owner wants it done here anyway, ask the owner; do not work around this block.",
+      );
+      return 2;
+    }
+    return 0;
   } catch (e) {
     d.err(`hub guard: skipped (${e instanceof Error ? e.name : "unknown"})`);
     return 0;
@@ -134,7 +160,10 @@ export async function runGuardCli(args: readonly string[], d: GuardDeps): Promis
     return 0;
   }
   if (sub === "status" && rest.length === 0) {
-    const cfg = parseRolesConfig(d.readRoles());
+    const loaded = rolesOf(d);
+    const warning = rolesWarning(loaded);
+    if (warning !== null) d.out(`⚠ ${warning}`);
+    const cfg = loaded.cfg;
     const off = readOff(d);
     const guarded = cfg.roles.filter((r) => r.guard !== null);
     for (const r of guarded) {
@@ -144,7 +173,8 @@ export async function runGuardCli(args: readonly string[], d: GuardDeps): Promis
       const state = until > d.now() ? `PAUSED until ${timeOf(until)} UTC` : "ON";
       d.out(
         `${r.role}: ${state} (${g.denyTools.length} tools, ${g.denyAgents.length} agent types, ` +
-          `${g.writeOnlyUnder.length === 0 ? "writes anywhere" : `writes only under ${g.writeOnlyUnder.join(", ")}`})`,
+          `${g.writeOnlyUnder.length === 0 ? "writes anywhere" : `writes only under ${g.writeOnlyUnder.join(", ")}`}` +
+          `${r.claimFolder && r.folder !== null ? `; claims ${r.folder}` : ""})`,
       );
     }
     if (guarded.length === 0) d.out("no role has a guard policy");
@@ -164,10 +194,7 @@ export async function runGuardCli(args: readonly string[], d: GuardDeps): Promis
     return 1;
   }
   if (d.writeGuardOff === undefined) return 1;
-  if (
-    isOff &&
-    !parseRolesConfig(d.readRoles()).roles.some((e) => e.role === role && e.guard !== null)
-  ) {
+  if (isOff && !rolesOf(d).cfg.roles.some((e) => e.role === role && e.guard !== null)) {
     d.err(`hub guard: refused: role ${role} has no guard policy in roles.json`);
     return 1;
   }
