@@ -74,16 +74,32 @@ export function upkeepTick(
   }
 }
 
-/** True unless the lock is missing, garbage, or names a "foreign" pid (dead or another program). */
-function lockHeld(runDir: string, identify: (lock: LockInfo) => DaemonIdentity): boolean {
+/** Who holds the lock; null when it is missing, garbage, or names a "foreign" pid (dead or another program). */
+function lockHolder(
+  runDir: string,
+  identify: (lock: LockInfo) => DaemonIdentity,
+): { pid: number; identity: DaemonIdentity } | null {
   let text: string;
   try {
     text = readFileSync(join(runDir, LOCK_FILE), "utf8").trim();
   } catch {
-    return false;
+    return null;
   }
   const lock = parseLock(text);
-  return lock !== null && identify(lock) !== "foreign";
+  if (lock === null) return null;
+  const identity = identify(lock);
+  return identity === "foreign" ? null : { pid: lock.pid, identity };
+}
+
+/**
+ * One daemon.log line for a daemon that exits because the lock is held, so a lock that wrongly
+ * looks held (a reused pid that could not be checked) shows up in the log instead of nowhere.
+ */
+function logAlreadyRunning(
+  log: Logger,
+  holder: { pid: number; identity: DaemonIdentity } | null,
+): void {
+  log.info("already_running", holder ?? {});
 }
 
 /**
@@ -93,7 +109,15 @@ function lockHeld(runDir: string, identify: (lock: LockInfo) => DaemonIdentity):
  */
 export async function daemonRun(deps: DaemonRunDeps): Promise<ForegroundResult> {
   const p = deps.paths;
-  if (lockHeld(p.runDir, deps.daemonIdentity)) return "already-running";
+  const holder = lockHolder(p.runDir, deps.daemonIdentity);
+  if (holder !== null) {
+    try {
+      logAlreadyRunning(createLogger(p.runDir), holder);
+    } catch {
+      // The log line is a diagnostic: a run folder that cannot be logged to still means "held".
+    }
+    return "already-running";
+  }
 
   await deps.platform.ensurePrivateDir(p.dataDir);
   mkdirSync(p.runDir, { recursive: true });
@@ -135,7 +159,10 @@ export async function daemonRun(deps: DaemonRunDeps): Promise<ForegroundResult> 
     });
     return "stopped";
   } catch (e) {
-    if (e instanceof Error && e.message === "daemon already running") return "already-running";
+    if (e instanceof Error && e.message === "daemon already running") {
+      logAlreadyRunning(log, lockHolder(p.runDir, deps.daemonIdentity));
+      return "already-running";
+    }
     log.error("daemon_failed", errFields(e));
     throw e;
   } finally {

@@ -12,7 +12,11 @@ import {
   type ProcessQueries,
   parseLock,
 } from "../../src/daemon/lock.ts";
-import { processImagePath, processStartTime } from "../../src/platform/windows/process.ts";
+import {
+  listedStartTime,
+  processImagePath,
+  processStartTime,
+} from "../../src/platform/windows/process.ts";
 
 const win = process.platform === "win32";
 let dir: string;
@@ -189,6 +193,21 @@ describe("acquireLock", () => {
     expect(processStartTime(0x7fff_fff1)).toBeNull();
     for (const bad of [0, -1, 1.5, Number.NaN, 2 ** 33]) expect(processStartTime(bad)).toBeNull();
   });
+
+  test.skipIf(!win)(
+    "listedStartTime: reads a start time from the process list without opening the process",
+    () => {
+      // Same value the handle path gives for this process.
+      expect(listedStartTime(process.pid)).toBe(processStartTime(process.pid));
+      // The System process (pid 4): a non-admin cannot open it, the list still names its start.
+      const system = listedStartTime(4);
+      expect(system).not.toBeNull();
+      expect(system as number).toBeLessThanOrEqual(Date.now());
+      expect(processStartTime(4)).toBe(system);
+      expect(listedStartTime(0x7fff_fff1)).toBeNull();
+      for (const bad of [0, -1, 1.5, Number.NaN, 2 ** 33]) expect(listedStartTime(bad)).toBeNull();
+    },
+  );
 
   const real: ProcessQueries = {
     isAlive: (pid) => {

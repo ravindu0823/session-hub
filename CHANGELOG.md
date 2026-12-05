@@ -82,6 +82,10 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Fixed
 
+- A `daemon.lock` left by a restart no longer blocks the daemon when Windows gave its pid to a process this user
+  cannot open (a SYSTEM service): the start time comes from the process list instead, so the reused pid is stale.
+  `hub daemon status` no longer reports that process as the daemon, and a daemon that exits because the lock is held
+  writes an `already_running` line to `daemon.log`. (#73)
 - `hub mail hook` no longer suggests a Monitor on `hub mail follow` at SessionStart in a headless run (`claude -p`);
   it still names the open mail. (#70)
 - `hub mail wait` exits at once in sessions nobody watches (`claude -p`, SDK runs). Before, a headless run with the
