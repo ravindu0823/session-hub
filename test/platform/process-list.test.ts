@@ -4,6 +4,7 @@ import {
   filetimeToEpochMs,
   SPI_CREATE_TIME,
   SPI_PID,
+  startTimeWithFallback,
 } from "../../src/platform/process-list.ts";
 
 /** 100 ns ticks for an epoch-ms time. */
@@ -22,6 +23,42 @@ function list(entries: [number, bigint][], size = 256): Uint8Array {
   });
   return buf;
 }
+
+describe("startTimeWithFallback", () => {
+  test("the handle's time when the process opens; the list is not read", () => {
+    const listed: number[] = [];
+    const t = startTimeWithFallback(
+      7,
+      () => T0,
+      (p) => {
+        listed.push(p);
+        return T0 + 1;
+      },
+    );
+    expect(t).toBe(T0);
+    expect(listed).toEqual([]);
+  });
+
+  test("the list's time when the process cannot be opened (a reused pid owned by SYSTEM)", () => {
+    expect(
+      startTimeWithFallback(
+        3764,
+        () => null,
+        (p) => (p === 3764 ? T0 + 60_000 : null),
+      ),
+    ).toBe(T0 + 60_000);
+  });
+
+  test("null only when both are null", () => {
+    expect(
+      startTimeWithFallback(
+        7,
+        () => null,
+        () => null,
+      ),
+    ).toBeNull();
+  });
+});
 
 describe("filetimeToEpochMs", () => {
   test("converts 100 ns ticks since 1601 to epoch ms; null at or before 1970", () => {
@@ -65,6 +102,19 @@ describe("createTimeFromProcessList", () => {
     new DataView(bad.buffer).setUint32(0, 1_000_000, true);
     expect(createTimeFromProcessList(bad, 7)).toBeNull();
     expect(createTimeFromProcessList(bad, 4)).toBe(T0);
+  });
+
+  test("nothing after the entry whose next offset is 0 is read", () => {
+    const buf = list([
+      [4, ticks(T0)],
+      [7, ticks(T0)],
+    ]);
+    new DataView(buf.buffer).setUint32(0, 0, true);
+    expect(createTimeFromProcessList(buf, 7)).toBeNull();
+  });
+
+  test("a negative creation time is null", () => {
+    expect(createTimeFromProcessList(list([[4, -1n]]), 4)).toBeNull();
   });
 
   test("an entry whose next offset is smaller than an entry cannot loop forever", () => {

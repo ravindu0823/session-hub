@@ -18,6 +18,18 @@ export function filetimeToEpochMs(ticks: bigint): number | null {
 }
 
 /**
+ * A start time from the process handle, or, when the process cannot be opened (or its times cannot
+ * be read), from the process list. Null only when both are null.
+ */
+export function startTimeWithFallback(
+  pid: number,
+  opened: (pid: number) => number | null,
+  listed: (pid: number) => number | null,
+): number | null {
+  return opened(pid) ?? listed(pid);
+}
+
+/**
  * The creation time (epoch ms) of `pid` in a SystemProcessInformation buffer; null when the pid is
  * not listed or has no creation time (the Idle process). Never reads past the buffer: a truncated
  * entry or an out-of-range or too-small next offset ends the walk.

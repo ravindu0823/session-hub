@@ -111,7 +111,11 @@ export async function daemonRun(deps: DaemonRunDeps): Promise<ForegroundResult> 
   const p = deps.paths;
   const holder = lockHolder(p.runDir, deps.daemonIdentity);
   if (holder !== null) {
-    logAlreadyRunning(createLogger(p.runDir), holder);
+    try {
+      logAlreadyRunning(createLogger(p.runDir), holder);
+    } catch {
+      // The log line is a diagnostic: a run folder that cannot be logged to still means "held".
+    }
     return "already-running";
   }
 

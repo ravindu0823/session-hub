@@ -889,6 +889,11 @@ describe("daemonRun (foreground)", () => {
       expect(await daemonRun(deps)).toBe("already-running");
       expect(runs).toEqual([]);
     }
+    const lines = readFileSync(join(paths().runDir, "daemon.log"), "utf8").trim().split("\n");
+    expect(lines.map((l) => JSON.parse(l))).toEqual([
+      expect.objectContaining({ event: "already_running", pid: 66, identity: "unknown" }),
+      expect.objectContaining({ event: "already_running", pid: 66, identity: "unknown" }),
+    ]);
   });
 
   test("a store that cannot open is logged before the error is thrown (RES-L2)", async () => {
