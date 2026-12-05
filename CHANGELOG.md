@@ -5,6 +5,11 @@ All notable changes to Session Hub are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Dependabot waits 7 days after a release before proposing a version update (`cooldown`), and bun never resolves
+  a package version published less than 7 days ago (`minimumReleaseAge`). (#77)
+
 ## [2026.12.05.1] - 2026-12-05
 
 First versioned release (CalVer `YYYY.MM.DD.N`); it holds every change since the first public release.

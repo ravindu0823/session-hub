@@ -1,12 +1,15 @@
 version: 2
 # No commercial packages are used (audit-deps DEP-03/DEP-08), so no version caps are needed.
 # Minor and patch updates come grouped per ecosystem; majors stay one PR each for review.
+# Cooldown: a new version is proposed only 7 days after its release (security updates are not delayed).
 updates:
   - package-ecosystem: bun
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     groups:
       bun-minor-patch:
         update-types: [minor, patch]
@@ -15,6 +18,8 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     groups:
       nuget-minor-patch:
         update-types: [minor, patch]
@@ -23,6 +28,8 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     groups:
       actions-minor-patch:
         update-types: [minor, patch]
