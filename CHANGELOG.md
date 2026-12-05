@@ -5,6 +5,10 @@ All notable changes to Session Hub are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2026.12.05.1] - 2026-12-05
+
+First versioned release (CalVer `YYYY.MM.DD.N`); it holds every change since the first public release.
+
 State on 2026-11-15: the CLI and TUI (`hub`), the daemon (`hubd`) and the Windows tray app list the
 Claude Code sessions on this PC with their status and seven days of history, and relay the owner's
 messages to a session with SHA-256 delivery checks. First public release on 2026-11-14.
@@ -82,6 +86,9 @@ messages to a session with SHA-256 delivery checks. First public release on 2026
 
 ### Fixed
 
+- `hub uninstall` run from the installed `bin\hub.exe` removes everything in the data folder except `bin\` at once,
+  including `gui.json` (drafts), leftover `gui.json~*.TMP` files and the roles files, instead of leaving them to the
+  after-exit helper. (#75)
 - A `daemon.lock` left by a restart no longer blocks the daemon when Windows gave its pid to a process this user
   cannot open (a SYSTEM service): the start time comes from the process list instead, so the reused pid is stale.
   `hub daemon status` no longer reports that process as the daemon, and a daemon that exits because the lock is held

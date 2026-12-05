@@ -548,12 +548,13 @@ Everything lives in `%LOCALAPPDATA%\SessionHub\`:
 | `hub.db` | Session list, parsed status sections and the masked message text of each session, with a full-text index | Messages older than 7 days are deleted from every session, live ones included; a session's row goes 7 days after it ends. The daemon purges hourly and compacts the file daily |
 | `hub.db` (mail) | Mail between sessions and the decision list, as sent (not masked: text that looks secret is refused) | Mail older than 7 days is deleted (queued mail expires first, so its sender is told); a decision goes 7 days after it was answered or closed; an open one is closed after 30 days without an answer |
 | `roles.json` | Your roles, if you made the file | Yours to keep or delete |
-| `roles.last-good.json` | The daemon's copy of the last valid `roles.json`, used while `roles.json` is invalid | Replaced on each valid change |
+| `roles.last-good.json` | The daemon's copy of the last valid `roles.json`, used while `roles.json` is invalid | Replaced on each valid change; deleted once `roles.json` has been missing for three loads in a row |
 | `gui.json` | Tray settings and unsent drafts | A draft is dropped when its session has not been seen for 7 days |
 | `run\` | Daemon and tray logs, `relay.log`, lock and pid files | Logs never contain message text |
 | `bin\` | The installed programs and `install-manifest.txt` | Until `hub uninstall` |
 
-`hub uninstall` deletes the data directory too; `hub uninstall --keep-data` keeps it.
+`hub uninstall` deletes the data directory too: everything but `bin\` at once, and `bin\` right after the command
+exits when it runs from there. `hub uninstall --keep-data` keeps it.
 
 ## Troubleshooting
 

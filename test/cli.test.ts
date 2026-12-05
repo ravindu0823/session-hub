@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -769,6 +777,30 @@ describe("uninstall", () => {
     expect(existsSync(p.installedExe)).toBe(true);
     expect(removedAfterExit).toEqual([[p.dataDir]]);
     expect(existsSync(p.dbPath)).toBe(false);
+  });
+
+  test("run from the installed exe: everything but bin goes at once (drafts, roles, backups)", async () => {
+    await installed();
+    const p = paths();
+    const extra = ["gui.json", "gui.json~RF1a2b.TMP", "roles.json", "roles.last-good.json"];
+    for (const f of extra) writeFileSync(join(p.dataDir, f), "x");
+    mkdirSync(join(p.dataDir, "bin.bak-1"), { recursive: true });
+    writeFileSync(join(p.dataDir, "bin.bak-1", "hub.exe"), "x");
+    const deps = makeDeps({ exePath: p.installedExe, daemonArgv: [p.installedDaemonExe] });
+    expect(await runCli(["uninstall"], deps)).toBe(0);
+    expect(readdirSync(p.dataDir)).toEqual(["bin"]);
+    expect(existsSync(p.installedExe)).toBe(true);
+    expect(removedAfterExit).toEqual([[p.dataDir]]);
+  });
+
+  test("run from the installed exe with --keep-data: the data folder is untouched", async () => {
+    await installed();
+    const p = paths();
+    writeFileSync(join(p.dataDir, "gui.json"), "x");
+    const deps = makeDeps({ exePath: p.installedExe, daemonArgv: [p.installedDaemonExe] });
+    expect(await runCli(["uninstall", "--keep-data"], deps)).toBe(0);
+    expect(existsSync(join(p.dataDir, "gui.json"))).toBe(true);
+    expect(removedAfterExit).toEqual([[p.binDir]]);
   });
 
   test("a bin dir still locked by the killed daemon is removed after exit", async () => {
