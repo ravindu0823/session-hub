@@ -868,6 +868,18 @@ describe("daemonRun (foreground)", () => {
     expect(await done).toBe("stopped");
   });
 
+  test("an already-running exit leaves one daemon.log line naming the lock's pid and identity", async () => {
+    writeLock(66, T0);
+    alive.add(66);
+    starts.set(66, T0);
+    const { deps } = runDeps();
+    expect(await daemonRun(deps)).toBe("already-running");
+    const lines = readFileSync(join(paths().runDir, "daemon.log"), "utf8").trim().split("\n");
+    expect(lines.length).toBe(1);
+    const line = JSON.parse(lines[0] as string);
+    expect(line).toMatchObject({ event: "already_running", pid: 66, identity: "ours" });
+  });
+
   test("a lock naming a live pid that cannot be verified means already-running", async () => {
     for (const image of [null, "C:\\Users\\u\\.bun\\bin\\bun.exe"]) {
       writeLock(66);
@@ -910,6 +922,8 @@ describe("daemonRun (foreground)", () => {
       },
     });
     expect(await daemonRun(deps)).toBe("already-running");
+    const log = readFileSync(join(paths().runDir, "daemon.log"), "utf8");
+    expect(log).toContain('"event":"already_running"');
   });
 
   test("a daemon that runs (login start included) clears the stop marker", async () => {
