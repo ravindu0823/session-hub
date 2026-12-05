@@ -3,6 +3,7 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -112,6 +113,8 @@ export interface CliFs {
   rename(from: string, to: string): void;
   /** Recursive and forced: a missing path is not an error. */
   remove(path: string): void;
+  /** Entry names in a folder; empty when it is missing or cannot be read. */
+  list(path: string): string[];
   /** Lower-case SHA-256 hex of the file's bytes; throws when it cannot be read. */
   sha256(path: string): string;
 }
@@ -132,6 +135,13 @@ export const nodeFs: CliFs = {
   copy: (s, d) => copyFileSync(s, d),
   rename: (f, t) => renameSync(f, t),
   remove: (p) => rmSync(p, { recursive: true, force: true }),
+  list: (p) => {
+    try {
+      return readdirSync(p);
+    } catch {
+      return [];
+    }
+  },
   sha256: (p) => createHash("sha256").update(readFileSync(p)).digest("hex"),
 };
 
@@ -792,9 +802,11 @@ async function cmdUninstall(purge: boolean, d: CliDeps): Promise<number> {
 
   if (selfInBin) {
     if (purge) {
-      // Remove everything except bin now (the db must go even if the helper fails).
-      for (const sub of [p.dbPath, `${p.dbPath}-wal`, `${p.dbPath}-shm`, p.runDir, p.relayDir]) {
-        removeNow(sub);
+      // Remove everything except bin now: the index, logs, drafts (gui.json) and roles files must go
+      // even if the helper fails.
+      for (const name of d.fs.list(p.dataDir)) {
+        const sub = join(p.dataDir, name);
+        if (!samePath(sub, p.binDir)) removeNow(sub);
       }
     }
     d.removeAfterExit([target]);
