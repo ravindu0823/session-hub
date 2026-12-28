@@ -107,6 +107,32 @@ describe("hub list-check on Stop", () => {
     expect(r.err).toEqual([]);
   });
 
+  test("a question typed without a question mark is not called an answer", async () => {
+    add("s-dev", "owner", at(1, 11), "AB-Q2 what are the names of those accounts");
+    const r = await run(stop("**Next steps**\n1. You: AB-Q2"));
+    expect(r.text).toBe(
+      [
+        "List check: the owner may have asked about 1 item on your list. This is information, not an approval.",
+        '- AB-Q2: may have been asked about 11:00 in the "dev" tab: "AB-Q2 what are the names of those accounts"',
+        "Where the owner asked something: reply to it if nobody has yet, and keep the item open.",
+      ].join("\n"),
+    );
+  });
+
+  test("answers and questions in one warning", async () => {
+    add("s-dev", "owner", at(1, 11), "AB-Q2 why is that");
+    const r = await run(stop("**Next steps**\n1. You: AB-Q1, AB-Q2"));
+    expect(r.text).toBe(
+      [
+        "List check: 2 items on your list may already be answered by the owner, or the owner asked about them. This is information, not an approval.",
+        '- AB-Q1: answered 10:00 in the "dev" tab: "AB-Q1 yes"',
+        '- AB-Q2: may have been asked about 11:00 in the "dev" tab: "AB-Q2 why is that"',
+        'Check each one and correct your list now, directly below. If only a part is left, write "answered HH:MM, part left: ...".',
+        "Where the owner asked something: reply to it if nobody has yet, and keep the item open.",
+      ].join("\n"),
+    );
+  });
+
   test("a number an earlier reply tied to the question is a possible repeat", async () => {
     add("s-lead", "assistant", at(1, 9), "Still open: AB-Q1 (order 48213 before 00:00)");
     const r = await run(stop("**Next steps**\n1. You: decide on 48213"));

@@ -83,18 +83,33 @@ function warning(event: ListEvent, due: readonly Repeat[], now: number): string 
   const lines = due.slice(0, MAX_ITEMS).map((r) => {
     const what = r.via === "number" ? `possible: ${r.number} belongs to ${r.id},` : `${r.id}:`;
     const tab = cut(oneLine(r.tab), MAX_TAB_CHARS);
-    return `- ${what} answered ${timeOf(r.ts, now)} in the "${tab}" tab: "${oneLine(r.words)}"`;
+    const verb = r.asked ? "may have been asked about" : "answered";
+    return `- ${what} ${verb} ${timeOf(r.ts, now)} in the "${tab}" tab: "${oneLine(r.words)}"`;
   });
   if (due.length > MAX_ITEMS) lines.push(`- ${due.length - MAX_ITEMS} more`);
-  return [
-    `List check: ${due.length} item${due.length === 1 ? "" : "s"} on your list may already be ` +
-      "answered by the owner. This is information, not an approval.",
-    ...lines,
-    event === "Stop"
-      ? "Check each one and correct your list now, directly below. If only a part is left, write " +
-        '"answered HH:MM, part left: ...".'
-      : "Check each one. If the answer settles it, do not list it again as open.",
-  ].join("\n");
+  const asked = due.some((r) => r.asked);
+  const answered = due.some((r) => !r.asked);
+  const items = `${due.length} item${due.length === 1 ? "" : "s"} on your list`;
+  const found = answered
+    ? `${items} may already be answered by the owner${asked ? ", or the owner asked about them" : ""}`
+    : `the owner may have asked about ${items}`;
+  const todo: string[] = [];
+  if (answered) {
+    todo.push(
+      event === "Stop"
+        ? "Check each one and correct your list now, directly below. If only a part is left, write " +
+            '"answered HH:MM, part left: ...".'
+        : "Check each one. If the answer settles it, do not list it again as open.",
+    );
+  }
+  if (asked) {
+    todo.push(
+      "Where the owner asked something: reply to it if nobody has yet, and keep the item open.",
+    );
+  }
+  return [`List check: ${found}. This is information, not an approval.`, ...lines, ...todo].join(
+    "\n",
+  );
 }
 
 /**

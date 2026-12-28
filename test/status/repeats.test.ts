@@ -121,8 +121,77 @@ describe("findRepeats", () => {
         words: "AB-Q1 yes",
         via: "id",
         number: null,
+        asked: false,
       },
     ]));
+
+  test("a line that starts like a question is marked as asked", () => {
+    for (const words of [
+      "AB-Q1 what are the names of those accounts",
+      "ab-q1: why do we need that",
+      "- **AB-Q1** which one",
+      "AB-Q1 how to find that",
+      "AB-Q1 whats the risk",
+      "AB-Q1, AB-Q2 when is that",
+      "AB-Q1 can we fix those",
+      "AB-Q1 is there any risk? check it and tell me",
+      "AB-Q1 did you check it",
+      "AB-Q1 show me the message first",
+      "AB-Q1 explain this",
+    ])
+      expect([words, findRepeats(LIST, [a(words)], none)[0]?.asked]).toEqual([words, true]);
+  });
+
+  test("an answer is not marked as asked", () => {
+    for (const words of [
+      "AB-Q1 yes",
+      "AB-Q1",
+      "AB-Q1 yes, what is next",
+      "AB-Q1 will do later",
+      "AB-Q1 do that now",
+      "AB-Q1 do the second one",
+      "AB-Q1 did it",
+      "AB-Q1 was done",
+      "AB-Q1 can do",
+      "AB-Q1 whatever is cheaper",
+      "AB-Q1 tell them it is done",
+      "AB-Q1 show it on the page",
+    ])
+      expect([words, findRepeats(LIST, [a(words)], none)[0]?.asked]).toEqual([words, false]);
+  });
+
+  test("each ID of a line has its own words", () =>
+    expect(
+      findRepeats(LIST, [a("AB-Q1 yes, AB-Q2 what is that")], none).map((r) => [r.id, r.asked]),
+    ).toEqual([
+      ["AB-Q1", false],
+      ["AB-Q2", true],
+    ]));
+
+  test("a range takes the words after it", () =>
+    expect(findRepeats(LIST, [a("AB-Q1-Q2 what are those")], none).map((r) => r.asked)).toEqual([
+      true,
+      true,
+    ]));
+
+  test("an answer wins over a question, also an older one", () => {
+    const yes = a("AB-Q1 yes");
+    const later = a("AB-Q1 what did you do", "2026-01-01T11:00:00.000Z");
+    const want = { words: "AB-Q1 yes", asked: false };
+    expect(findRepeats(LIST, [later, yes], none)).toMatchObject([want]);
+    expect(findRepeats(LIST, [yes, later], none)).toMatchObject([want]);
+    expect(findRepeats(LIST, [a("AB-Q1 yes\nAB-Q1 what is next")], none)).toMatchObject([want]);
+    expect(findRepeats(LIST, [a("AB-Q1 what is that\nAB-Q1 yes")], none)).toMatchObject([want]);
+  });
+
+  test("the newest question counts when there is no answer", () =>
+    expect(
+      findRepeats(
+        LIST,
+        [a("AB-Q1 what is that"), a("AB-Q1 why now", "2026-01-01T11:00:00.000Z")],
+        none,
+      ),
+    ).toMatchObject([{ words: "AB-Q1 why now", asked: true }]));
 
   test("a settled line is not open", () =>
     expect(findRepeats(LIST, [a("AB-Q3 yes")], none)).toEqual([]));

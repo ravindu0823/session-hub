@@ -490,6 +490,8 @@ List check: 1 item on your list may already be answered by the owner. This is in
 - **An answer** is a line of the owner's own message, or of one sent through the hub, that starts with the question ID,
   in any letter case, also as "AB-Q1, 2 and 3 yes". A line that ends with "?" is a question, not an answer. Pasted
   blocks and a session's first message, when it starts with "You are <name>", are left out.
+- **A question without "?"**: when the words after the ID start like one ("what", "how to", "can you", "show me"), the
+  item is shown as `may have been asked about` instead of `answered`. An answer to the same ID always wins.
 - **A number** of 5 to 9 digits that one of the session's last 200 replies put after an ID, within 60 characters ("AB-Q1
   (order 48213)"), is shown as `possible: 48213 belongs to AB-Q1`.
 - The same answer is shown at most once an hour for each of the two events; a newer answer is shown at once. At most

@@ -24,6 +24,8 @@ export interface Repeat {
   /** "number": the list named only a number that an earlier reply tied to the ID. */
   via: "id" | "number";
   number: string | null;
+  /** The words after the ID start like a question, so the item is probably still open. */
+  asked: boolean;
 }
 
 const MAX_WORDS = 120;
@@ -68,6 +70,27 @@ const ANY_CASE_ID = /(?<![A-Za-z0-9-])[a-z][a-z0-9]{0,7}-[a-z0-9-]{0,40}\d(?![A-
  */
 const SHORTHAND =
   /(?<![A-Za-z0-9-])((?:[A-Z][A-Z0-9]{0,7}-)+[A-Z]{0,7})(\d{1,6})((?:\s{0,3}(?:,\s{0,3}and\b|,|&|\/|\+|and\b)\s{0,3}\d{1,4}(?![A-Za-z0-9-]))+)(?=\s{0,3}(?:$|[:.;)](?!\d)|(?:,|&|\/|\+|and\b)(?!\s{0,3}(?:and\s{0,3})?\d)|(?:yes|no|ok|okay|go|done|approved?|are|all|both|skip|leave|later|stop)\b))/gi;
+
+/** What may stand between an ID and the words about it. */
+const AFTER_ID = /^(?:[\s*_`"'.:;,)&/+\u2013\u2014-]|and\b)+/i;
+/** "will do later", "do that" and "did it" are answers, so a helper verb needs its subject. */
+const ASKS =
+  /^(?:(?:what|why|who|whose|which|when|where|how)(?:['\u2019]?s)?\b|(?:is|are|was|were|does|did|can|could|should|would)\s+(?:you|we|i|they|he|she|there|these|those|the)\b|(?:is|was|does|can|could|should|would)\s+(?:it|this|that)\b|do\s+(?:you|we|i|they)\b|(?:show|tell)\s+me\b|explain\b)/i;
+
+/** Whether the words about `id` on this line start like a question; "AB-Q1, AB-Q2 why" asks about both. */
+function asksAbout(line: string, id: string): boolean {
+  const found = [...line.matchAll(FAMILY_ID)];
+  // A range names IDs that are not written out: its words are the ones after the last ID.
+  const at = found.findIndex((m) => m[0] === id);
+  for (let i = at === -1 ? found.length - 1 : at; i >= 0 && i < found.length; i++) {
+    const m = found[i] as RegExpMatchArray;
+    const words = line
+      .slice((m.index ?? 0) + m[0].length, found[i + 1]?.index)
+      .replace(AFTER_ID, "");
+    if (words !== "") return ASKS.test(words);
+  }
+  return false;
+}
 
 const idsIn = (line: string): string[] => line.match(FAMILY_ID) ?? [];
 const isOpen = (line: string): boolean => !CLOSED.test(line.replace(NEGATED, ""));
@@ -218,7 +241,10 @@ function answerLines({ text, first }: OwnerLine): { words: string; full: string 
     }));
 }
 
-/** The open items of `reply` that `answers` already answer, with the newest answer of each. */
+/**
+ * The open items of `reply` that `answers` already answer, with the newest answer of each. A line
+ * that asks something counts only when there is no answer.
+ */
 export function findRepeats(
   reply: string,
   answers: readonly OwnerLine[],
@@ -236,17 +262,23 @@ export function findRepeats(
   }
   if (listed.size === 0) return [];
   const all = [...listed.keys()];
-  const newest = new Map<string, { ts: string; tab: string; words: string }>();
+  type Said = { words: string; asked: boolean };
+  const newest = new Map<string, Said & { ts: string; tab: string }>();
   for (const answer of answers) {
     const { ts, tab } = answer;
     /** The last line about an ID wins: "AB-Q1 yes", then "AB-Q1 no, stop". */
-    const said = new Map<string, string>();
+    const said = new Map<string, Said>();
     for (const { words, full } of answerLines(answer)) {
-      for (const id of answeredIds(all, [full])) said.set(id, words);
+      for (const id of answeredIds(all, [full])) {
+        const asked = asksAbout(full, id);
+        if (!asked || said.get(id)?.asked !== false) said.set(id, { words, asked });
+      }
     }
-    for (const [id, words] of said) {
+    for (const [id, now] of said) {
       const known = newest.get(id);
-      if (known === undefined || ts > known.ts) newest.set(id, { ts, tab, words });
+      if (known === undefined || (known.asked === now.asked ? ts > known.ts : known.asked)) {
+        newest.set(id, { ts, tab, ...now });
+      }
     }
   }
   return all.flatMap((id) => {
