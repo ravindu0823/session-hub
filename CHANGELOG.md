@@ -12,6 +12,12 @@ All notable changes to Session Hub are recorded here. The format follows
   session gets the question ID, the time, the session's name and the owner's words. It never blocks, and never
   changes, hides or closes anything. (#82)
 
+### Fixed
+
+- Sending to a session in plan mode works again: with recent Claude Code versions the relay refused every such
+  message and the send was reported as failed. The relay's instruction now says that this one message is allowed.
+  (#85)
+
 ### Security
 
 - Dependabot waits 7 days after a release before proposing a version update (`cooldown`), and bun never resolves
