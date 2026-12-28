@@ -32,6 +32,7 @@ const r: Repeat = {
   words: "AB-Q1 yes",
   via: "id",
   number: null,
+  asked: false,
 };
 
 describe("takeDue", () => {

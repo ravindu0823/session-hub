@@ -5,6 +5,11 @@ All notable changes to Session Hub are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `hub list-check` no longer calls a question typed without "?" an answer: it says that the owner may have asked about
+  the item, and an answer to the same question always wins. (#87)
+
 ## [2026.12.28.1] - 2026-12-28
 
 ### Added
