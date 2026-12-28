@@ -99,6 +99,7 @@ export const USAGE = [
   "  hub roles               roles, their live sessions and queued mail",
   "  hub sessions last       per role: live, or the last ended session to resume",
   "  hub guard               (PreToolUse hook) a role's tool policy; hub guard --help",
+  "  hub list-check          (UserPromptSubmit / Stop hook) warns when a list names answered questions",
   "  hub --version           print the version",
   "  hub --help              print this help",
 ].join("\n");

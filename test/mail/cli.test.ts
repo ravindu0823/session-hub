@@ -55,6 +55,7 @@ const NO_CATALOGUE = {
   questionPrefix: null,
   guard: null,
   claimFolder: false,
+  checkList: false,
   problems: [],
 };
 

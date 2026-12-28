@@ -5,6 +5,13 @@ All notable changes to Session Hub are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `hub list-check`: a `UserPromptSubmit` and `Stop` hook command for roles with `"checkList": true` in `roles.json`.
+  When the session's open list names a question the owner already answered in any session in the last 7 days, the
+  session gets the question ID, the time, the session's name and the owner's words. It never blocks, and never
+  changes, hides or closes anything. (#82)
+
 ### Security
 
 - Dependabot waits 7 days after a release before proposing a version update (`cooldown`), and bun never resolves

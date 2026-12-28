@@ -9,6 +9,7 @@ import { DAEMON_STOPPED_FILE, DATA_DIR, PROFILES, RELAY_LOG } from "../config.ts
 import { identifyDaemon, type LockInfo } from "../daemon/lock.ts";
 import { createLogger } from "../daemon/log.ts";
 import { realClaudeCli } from "../discovery/agents.ts";
+import { sqliteWarnedState } from "../listcheck/state.ts";
 import { runMailCli } from "../mail/cli.ts";
 import { type LastGoodText, type RolesConfig, rolesLoader, rolesOf } from "../mail/roles.ts";
 import { insideClaudeCode, mailUpkeep, withoutSessionEnv } from "../mail/service.ts";
@@ -374,6 +375,7 @@ export function realCliDeps(opts: {
         writeGuardOff: (text) => writeFileSync(join(paths.dataDir, "guard-off.json"), text),
         openWaiter: () =>
           sqliteWaiterState(join(paths.runDir, "waiters", "waiters.db"), process.pid),
+        openWarned: () => sqliteWarnedState(join(paths.runDir, "listcheck", "warned.db")),
         // An install stages hub.exe.new before its swap (a recent one: a copy left by a killed
         // install must not keep every waiter off), a deliberate daemon stop (install,
         // uninstall) writes daemon.stopped first, and a purge deletes hub.db: a waiter then exits

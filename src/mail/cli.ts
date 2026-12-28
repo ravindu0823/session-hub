@@ -1,4 +1,6 @@
 import { runGuardCli } from "../guard/cli.ts";
+import { runListCheck } from "../listcheck/cli.ts";
+import type { WarnedState } from "../listcheck/state.ts";
 import { IndexOutdated, type Store } from "../store/db.ts";
 import { cleanText } from "../tui/sanitize.ts";
 import {
@@ -70,6 +72,8 @@ export interface MailCliDeps {
   writeGuardOff?(text: string): void;
   /** Opens `hub mail wait`'s per-session state (lease, rung mail); without it the command does nothing. */
   openWaiter?(): WaiterState;
+  /** Opens `hub list-check`'s record of what it warned about; without it the command does nothing. */
+  openWarned?(): WarnedState;
   /** True while an install or a deliberate daemon stop is under way: a waiter lets go of hub.exe. */
   shouldStop?(): boolean;
   /** How often `hub mail wait` looks for new mail (default 5 s). */
@@ -596,6 +600,7 @@ function bareLine(role: string): RoleLine {
     questionPrefix: null,
     guard: null,
     claimFolder: false,
+    checkList: false,
     problems: [],
   };
 }
@@ -1095,7 +1100,7 @@ const COMMANDS: Record<string, (c: Ctx, args: readonly string[]) => Promise<numb
   sessions: cmdSessions,
 };
 
-export const MAIL_COMMANDS: readonly string[] = [...Object.keys(COMMANDS), "guard"];
+export const MAIL_COMMANDS: readonly string[] = [...Object.keys(COMMANDS), "guard", "list-check"];
 
 /** Runs `hub mail|ask|answer|decisions|roles|sessions`. Exit code: 0 ok, 1 refused or failed, 2 usage. */
 export async function runMailCli(
@@ -1114,6 +1119,7 @@ export async function runMailCli(
   };
   if (cmd === "mail" && args.length === 1 && args[0] === "hook") return runMailHook(d);
   if (cmd === "guard") return runGuardCli(args, d);
+  if (cmd === "list-check") return runListCheck(args, d);
   if (cmd === "mail" && args[0] === "wait") return runMailWait(d, args);
   if (cmd === "mail" && args.length === 1 && args[0] === "statusline") return runMailStatusline(d);
   const label = `hub ${cmd}`;

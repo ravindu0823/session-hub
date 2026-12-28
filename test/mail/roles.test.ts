@@ -64,6 +64,7 @@ const NO_CATALOGUE = {
   questionPrefix: null,
   guard: null,
   claimFolder: false,
+  checkList: false,
 };
 
 describe("parseRolesConfig", () => {
@@ -133,7 +134,9 @@ describe("parseRolesConfig: the role catalogue", () => {
     const cfg = parseRolesConfig(
       JSON.stringify({ roles: [full], reservedPrefixes: ["OLD", "X1"] }),
     );
-    expect(cfg.roles).toEqual([{ ...full, sessions: ["web"], guard: null, claimFolder: false }]);
+    expect(cfg.roles).toEqual([
+      { ...full, sessions: ["web"], guard: null, claimFolder: false, checkList: false },
+    ]);
     expect(cfg.reservedPrefixes).toEqual(["OLD", "X1"]);
   });
 
@@ -575,5 +578,23 @@ describe("claimFolder: a role that claims its start folder", () => {
       { role: "b", profile: "home", folder: "C:\\x", claimFolder: true },
     ];
     expect(() => parseRolesConfig(JSON.stringify({ roles: anyProfile }))).toThrow(RolesConfigError);
+  });
+});
+
+describe("checkList: the open-list check", () => {
+  const parse = (v: unknown) =>
+    parseRolesConfig(JSON.stringify({ roles: [{ role: "lead", checkList: v }] })).roles[0]
+      ?.checkList;
+
+  test("off unless the role turns it on", () => {
+    expect(parse(true)).toBe(true);
+    expect(parse(false)).toBe(false);
+    expect(parse(undefined)).toBe(false);
+  });
+
+  test("anything but true or false is refused", () => {
+    for (const v of ["yes", 1, null]) {
+      expect(() => parse(v)).toThrow("checkList must be true or false");
+    }
   });
 });
