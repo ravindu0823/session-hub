@@ -1,7 +1,7 @@
 import { RETENTION_MS } from "../config.ts";
 import { type LastGoodText, roleOfSession, rolesOf } from "../mail/roles.ts";
 import { unattendedSession } from "../mail/service.ts";
-import { findRepeats, numberLinks, openLines, type Repeat } from "../status/repeats.ts";
+import { cut, findRepeats, lastList, numberLinks, type Repeat } from "../status/repeats.ts";
 import type { Store } from "../store/db.ts";
 import { cleanText } from "../tui/sanitize.ts";
 import type { ListEvent, WarnedState } from "./state.ts";
@@ -82,8 +82,8 @@ function timeOf(iso: string, now: number): string {
 function warning(event: ListEvent, due: readonly Repeat[], now: number): string {
   const lines = due.slice(0, MAX_ITEMS).map((r) => {
     const what = r.via === "number" ? `possible: ${r.number} belongs to ${r.id},` : `${r.id}:`;
-    const tab = oneLine(r.tab).slice(0, MAX_TAB_CHARS);
-    return `- ${what} answered ${timeOf(r.ts, now)} in the ${tab} tab: "${oneLine(r.words)}"`;
+    const tab = cut(oneLine(r.tab), MAX_TAB_CHARS);
+    return `- ${what} answered ${timeOf(r.ts, now)} in the "${tab}" tab: "${oneLine(r.words)}"`;
   });
   if (due.length > MAX_ITEMS) lines.push(`- ${due.length - MAX_ITEMS} more`);
   return [
@@ -93,7 +93,7 @@ function warning(event: ListEvent, due: readonly Repeat[], now: number): string 
     event === "Stop"
       ? "Check each one and correct your list now, directly below. If only a part is left, write " +
         '"answered HH:MM, part left: ...".'
-      : "Do not list these again as open unless a part is left.",
+      : "Check each one. If the answer settles it, do not list it again as open.",
   ].join("\n");
 }
 
@@ -126,12 +126,16 @@ export async function runListCheck(args: readonly string[], d: ListCheckDeps): P
     if ("error" in found) return 0;
     if (cfg.roles.find((r) => r.role === found.role)?.checkList !== true) return 0;
 
-    const earlier = store.recentReplies(call.sid, REPLIES_READ);
-    const reply = call.reply ?? earlier.find((t) => openLines(t).length > 0);
-    if (reply === undefined) return 0;
+    const earlier = store
+      .recentReplies(call.sid, REPLIES_READ)
+      .map((t) => t.slice(0, MAX_REPLY_CHARS));
+    const list = call.reply === null ? lastList(earlier) : { reply: call.reply, closed: null };
+    if (list === null) return 0;
     const now = d.now();
     const answers = store.ownerLines(new Date(now - RETENTION_MS).toISOString());
-    const repeats = findRepeats(reply, answers, numberLinks([reply, ...earlier]));
+    const repeats = findRepeats(list.reply, answers, numberLinks([list.reply, ...earlier])).filter(
+      (r) => !list.closed?.has(r.id),
+    );
     if (repeats.length === 0) return 0;
     warned = d.openWarned();
     const due = warned.takeDue(call.sid, call.event, repeats, now, MAX_ITEMS);

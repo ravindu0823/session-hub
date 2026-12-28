@@ -486,11 +486,15 @@ export class Store {
   ownerLines(sinceIso: string): OwnerLine[] {
     return this.db
       .query(
-        `SELECT m.ts, s.name AS tab, m.text FROM messages m JOIN sessions s USING (session_id)
+        `SELECT m.ts, s.name AS tab, m.text, m.id = f.id AS first
+           FROM messages m JOIN sessions s USING (session_id)
+           LEFT JOIN (SELECT session_id, MIN(id) AS id FROM messages WHERE role = 'owner'
+                       GROUP BY session_id) f USING (session_id)
           WHERE m.ts >= ? AND (m.role = 'owner' OR (m.role = 'peer' AND m.from_name = ?))
           ORDER BY m.ts DESC, m.id DESC`,
       )
-      .all(sinceIso, RELAY_NAME) as OwnerLine[];
+      .all(sinceIso, RELAY_NAME)
+      .map((r) => ({ ...(r as OwnerLine), first: (r as { first: unknown }).first === 1 }));
   }
 
   /** The texts of a session's own replies, newest first. */

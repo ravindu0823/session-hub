@@ -99,4 +99,11 @@ describe("takeDue", () => {
     db.close();
     expect(() => sqliteWarnedState(path)).toThrow("newer than this build");
   });
+
+  test("two hooks at the same moment: only one of them warns", () => {
+    const first = state();
+    const second = state();
+    expect(first.takeDue("s1", "Stop", [r], 1_000, 10)).toHaveLength(1);
+    expect(second.takeDue("s1", "Stop", [r], 1_000, 10)).toEqual([]);
+  });
 });

@@ -1,8 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { findRepeats, numberLinks, openLines, type Repeat } from "../../src/status/repeats";
+import {
+  findRepeats,
+  lastList,
+  numberLinks,
+  openLines,
+  type Repeat,
+} from "../../src/status/repeats";
 
 const LIST = "**Waiting on you**\n- 🟡 dev tab: AB-Q1, AB-Q2\n- ✅ AB-Q3 done";
-const a = (text: string, ts = "2026-01-01T10:00:00.000Z", tab = "dev") => ({ ts, tab, text });
+const a = (text: string, ts = "2026-01-01T10:00:00.000Z", tab = "dev") => ({
+  ts,
+  tab,
+  text,
+  first: false,
+});
 const ids = (r: Repeat[]) => r.map((x) => x.id);
 const none = new Map<string, string>();
 
@@ -43,6 +54,61 @@ describe("openLines", () => {
     expect(openLines("**Waiting on you**\n**AB-Q1**\n- AB-Q2")).toEqual(["**AB-Q1**", "- AB-Q2"]));
 
   test("no list, no lines", () => expect(openLines("AB-Q1 is in.")).toEqual([]));
+
+  test("a sub-heading of the section keeps it, the next one of its level ends it", () =>
+    expect(
+      openLines(
+        "## Waiting on you\n### 🔴 Urgent\n- AB-Q1\n### ✅ Settled\n- AB-Q2\n## Notes\n- AB-Q3",
+      ),
+    ).toEqual(["- AB-Q1"]));
+
+  test("a group header that names an ID ends the settled group", () =>
+    expect(openLines("**Waiting on you**\n✅ **Settled**\n- AB-Q9\n🟢 **Here:** AB-Q1")).toEqual([
+      "🟢 **Here:** AB-Q1",
+    ]));
+
+  test("the items under a ✅ bullet are settled, its siblings are not", () =>
+    expect(openLines("**Waiting on you**\n- ✅ Settled\n  - AB-Q1\n- AB-Q2")).toEqual(["- AB-Q2"]));
+
+  test("plain text after the list is not open, a later group or item is", () => {
+    expect(openLines("**Next steps**\n1. Me: test\n\nAB-Q1 is merged.")).toEqual(["1. Me: test"]);
+    expect(
+      openLines("**Waiting on you**\n- AB-Q1\n\n🟢 **Here:** AB-Q2\n\n**AB-Q3** go?\n\nAB-Q4: go?"),
+    ).toHaveLength(4);
+  });
+
+  test("a code block is not a list", () =>
+    expect(openLines("```\n**Next steps**\n- AB-Q1\n```\nStill open: AB-Q2")).toEqual([
+      "Still open: AB-Q2",
+    ]));
+
+  test("still open: the list below it, or the IDs before it", () => {
+    expect(openLines("Still open:\n- AB-Q1")).toEqual(["- AB-Q1"]);
+    expect(openLines("**Still open:**\n- AB-Q1")).toEqual(["- AB-Q1"]);
+    expect(openLines("AB-Q9 is in. AB-Q1 and AB-Q2 are still open.")).toEqual([
+      " AB-Q1 and AB-Q2 are still open.",
+    ]);
+    expect(openLines("AB-Q1 is merged, the PR is not. Still open: order 48213")).toEqual([
+      "Still open: order 48213",
+    ]);
+  });
+});
+
+describe("lastList", () => {
+  const open = "**Waiting on you**\n- AB-Q1";
+
+  test("the newest reply with a list, also when nothing on it is open", () => {
+    const done = "**Waiting on you**\n- AB-Q1: answered 10:00, part left: the date";
+    expect(lastList(["Working.", done, open])?.reply).toBe(done);
+    expect(lastList(["Working.", "The PR is still open.", open])?.reply).toBe(open);
+    expect(lastList(["Still open: AB-Q2", open])?.reply).toBe("Still open: AB-Q2");
+    expect(lastList(["Working."])).toBeNull();
+  });
+
+  test("the IDs a later reply marks as answered", () => {
+    const l = lastList(["AB-Q1: answered 10:00.\nAB-Q2: not answered", open]);
+    expect([...(l?.closed ?? [])]).toEqual(["AB-Q1"]);
+  });
 });
 
 describe("findRepeats", () => {
@@ -88,7 +154,14 @@ describe("findRepeats", () => {
     ).toEqual([]));
 
   test("a line that says it was NOT answered is still open", () => {
-    for (const s of ["not answered yet", "not yet answered", "unanswered", "never settled"])
+    for (const s of [
+      "not answered yet",
+      "not yet answered",
+      "unanswered",
+      "never settled",
+      "hasn't been answered",
+      "waits until this is answered",
+    ])
       expect(ids(findRepeats(`**Waiting on you**\n- AB-Q1: ${s}`, [a("AB-Q1 yes")], none))).toEqual(
         ["AB-Q1"],
       );
@@ -100,6 +173,23 @@ describe("findRepeats", () => {
     expect(ids(findRepeats(LIST, [a("AB-Q1 yes and ab-q2 no")], none))).toEqual(["AB-Q1", "AB-Q2"]);
   });
 
+  test("shorthand is read only when the number cannot be something else", () => {
+    const list = "**Next steps**\n- AB-Q1, AB-Q2, AB-Q3, AB-Q10";
+    const got = (t: string) => ids(findRepeats(list, [a(t)], none));
+    for (const t of [
+      "AB-Q1, 2 replicas are enough",
+      "AB-Q1, 10:30 is fine",
+      "AB-Q1 and 2 more servers",
+      "AB-Q1, 2.5 GB",
+      "AB-Q1, 2, 3 replicas",
+    ])
+      expect(got(t)).toEqual(["AB-Q1"]);
+    for (const t of ["AB-Q1, 2", "AB-Q1/2: yes", "AB-Q1 and 2 approved", "AB-Q1, 2 are fine"])
+      expect(got(t)).toEqual(["AB-Q1", "AB-Q2"]);
+    expect(got("AB-Q1, 2 and 3 yes")).toEqual(["AB-Q1", "AB-Q2", "AB-Q3"]);
+    expect(got("AB-Q1, 2 and AB-Q10 yes")).toEqual(["AB-Q1", "AB-Q2", "AB-Q10"]);
+  });
+
   test("an answer that names the ID later in the line does not count", () =>
     expect(findRepeats(LIST, [a("please look at AB-Q1 again")], none)).toEqual([]));
 
@@ -108,10 +198,18 @@ describe("findRepeats", () => {
       "AB-Q1 what is this?",
       '<pasted_content id="1">\nAB-Q1 yes\n</pasted_content id="1">',
       '<pasted_content id="1">\nAB-Q1 yes',
-      "You are dev, in C:\\x.\nAB-Q1 yes",
     ])
       expect(findRepeats(LIST, [a(t)], none)).toEqual([]);
+    for (const name of ["dev", "`dev`", "**dev**"])
+      expect(
+        findRepeats(LIST, [{ ...a(`You are ${name}, in C:\\x.\nAB-Q1 yes`), first: true }], none),
+      ).toEqual([]);
   });
+
+  test("a later message that starts with You are is no start brief", () =>
+    expect(ids(findRepeats(LIST, [a("You are right, sorry.\nAB-Q1 yes")], none))).toEqual([
+      "AB-Q1",
+    ]));
 
   test("the owner's own words after a pasted block count", () =>
     expect(
@@ -131,6 +229,16 @@ describe("findRepeats", () => {
     expect(findRepeats(LIST, [old, late], none)[0]?.words).toBe("AB-Q1 no");
   });
 
+  test("the last line about an ID wins within one message", () =>
+    expect(findRepeats(LIST, [a("AB-Q1 yes\nAB-Q1 no, stop")], none)[0]?.words).toBe(
+      "AB-Q1 no, stop",
+    ));
+
+  test("the cut never splits a character", () => {
+    const words = findRepeats(LIST, [a(`AB-Q1 ${"x".repeat(113)}\u{1F600} end`)], none)[0]?.words;
+    expect(words).toBe(`AB-Q1 ${"x".repeat(113)}`);
+  });
+
   test("words are cut at 120 characters", () =>
     expect(findRepeats(LIST, [a(`AB-Q1 ${"x".repeat(500)}`)], none)[0]?.words.length).toBe(120));
 
@@ -147,6 +255,8 @@ describe("findRepeats", () => {
       [a("<pasted_content".repeat(7_000))],
       none,
     );
+    for (const s of ["#", "**", "# **", "- ", "still open"])
+      findRepeats(`${s}${" ".repeat(100_000)}x`, [a("AB-Q1 yes")], none);
     findRepeats("a-".repeat(50_000), [a("a-".repeat(50_000))], none);
     numberLinks([`AB-Q1 ${"12345 ".repeat(17_000)}`, "not ".repeat(25_000)]);
     expect(performance.now() - t0).toBeLessThan(1000);

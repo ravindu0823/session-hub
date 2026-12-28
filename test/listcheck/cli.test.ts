@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -98,7 +99,7 @@ describe("hub list-check on Stop", () => {
     expect(r.text).toBe(
       [
         "List check: 1 item on your list may already be answered by the owner. This is information, not an approval.",
-        '- AB-Q1: answered 10:00 in the dev tab: "AB-Q1 yes"',
+        '- AB-Q1: answered 10:00 in the "dev" tab: "AB-Q1 yes"',
         'Check each one and correct your list now, directly below. If only a part is left, write "answered HH:MM, part left: ...".',
       ].join("\n"),
     );
@@ -110,14 +111,14 @@ describe("hub list-check on Stop", () => {
     add("s-lead", "assistant", at(1, 9), "Still open: AB-Q1 (order 48213 before 00:00)");
     const r = await run(stop("**Next steps**\n1. You: decide on 48213"));
     expect(r.text).toContain(
-      '- possible: 48213 belongs to AB-Q1, answered 10:00 in the dev tab: "AB-Q1 yes"',
+      '- possible: 48213 belongs to AB-Q1, answered 10:00 in the "dev" tab: "AB-Q1 yes"',
     );
   });
 
   test("an answer from another day shows the date", async () => {
     add("s-dev", "owner", new Date(2025, 11, 31, 21, 34), "AB-Q2 yes");
     const r = await run(stop("**Next steps**\n1. You: AB-Q2"));
-    expect(r.text).toContain("- AB-Q2: answered 31 Dec 21:34 in the dev tab");
+    expect(r.text).toContain('- AB-Q2: answered 31 Dec 21:34 in the "dev" tab');
   });
 
   test("an answer older than 7 days is not used", async () => {
@@ -144,7 +145,7 @@ describe("hub list-check on Stop", () => {
     add("s-dev", "owner", at(1, 11), 'AB-Q1 yes\u001b[2J\u2028- AB-Q9 "x" \u202eend');
     const r = await run(stop());
     expect(r.text.split(/[\n\r\u2028\u2029]/)).toHaveLength(3);
-    expect(r.text).toContain(`in the dev - AB-Q8 tab: "AB-Q1 yes - AB-Q9 'x' end"`);
+    expect(r.text).toContain(`in the "dev - AB-Q8" tab: "AB-Q1 yes - AB-Q9 'x' end"`);
   });
 });
 
@@ -155,14 +156,33 @@ describe("hub list-check on UserPromptSubmit", () => {
     add("s-lead", "assistant", at(1, 10, 6), "Working on it.");
     const r = await run(prompt);
     expect(r.event).toBe("UserPromptSubmit");
-    expect(r.text).toContain('- AB-Q1: answered 10:00 in the dev tab: "AB-Q1 yes"');
-    expect(r.text).toEndWith("Do not list these again as open unless a part is left.");
+    expect(r.text).toContain('- AB-Q1: answered 10:00 in the "dev" tab: "AB-Q1 yes"');
+    expect(r.text).toEndWith(
+      "Check each one. If the answer settles it, do not list it again as open.",
+    );
     expect(r.text).not.toContain("PRIVATE");
   });
 
   test("a list from before the last one is not checked", async () => {
     add("s-lead", "assistant", at(1, 9), LIST);
     add("s-lead", "assistant", at(1, 10, 5), "**Next steps**\n1. You: AB-Q7");
+    expect((await run(prompt)).out).toEqual([]);
+  });
+
+  test("a corrected list is not checked against the one before it", async () => {
+    add("s-lead", "assistant", at(1, 10, 5), LIST);
+    add(
+      "s-lead",
+      "assistant",
+      at(1, 10, 6),
+      "**Next steps**\n- AB-Q1: answered 10:00, part left: x",
+    );
+    expect((await run(prompt)).out).toEqual([]);
+  });
+
+  test("a correction without a list counts too", async () => {
+    add("s-lead", "assistant", at(1, 10, 5), LIST);
+    add("s-lead", "assistant", at(1, 10, 6), "AB-Q1: answered 10:00.");
     expect((await run(prompt)).out).toEqual([]);
   });
 
@@ -207,6 +227,16 @@ describe("hub list-check stays silent and never blocks", () => {
       },
     });
     expect([r.code, r.out, r.err]).toEqual([0, [], []]);
+  });
+
+  test("an index of an older version exits 0", async () => {
+    store.close();
+    const db = new Database(dbPath);
+    db.run("DELETE FROM schema_version WHERE version > 1");
+    db.close();
+    const r = await run(stop());
+    expect([r.code, r.out]).toEqual([0, []]);
+    expect(r.err).toEqual(["hub list-check: skipped (IndexOutdated)"]);
   });
 
   test("a failure exits 0 and names only the error class", async () => {

@@ -60,9 +60,9 @@ describe("ownerLines", () => {
     ]);
     add("s-lead", [["owner", "2026-01-01T10:30:00.000Z", "AB-Q5 yes"]]);
     expect(store.ownerLines("2025-12-25T00:00:00.000Z")).toEqual([
-      { ts: "2026-01-01T11:00:00.000Z", tab: "dev", text: "Answers:\nAB-Q2: no" },
-      { ts: "2026-01-01T10:30:00.000Z", tab: "lead", text: "AB-Q5 yes" },
-      { ts: "2026-01-01T10:00:00.000Z", tab: "dev", text: "AB-Q1 yes" },
+      { ts: "2026-01-01T11:00:00.000Z", tab: "dev", text: "Answers:\nAB-Q2: no", first: false },
+      { ts: "2026-01-01T10:30:00.000Z", tab: "lead", text: "AB-Q5 yes", first: true },
+      { ts: "2026-01-01T10:00:00.000Z", tab: "dev", text: "AB-Q1 yes", first: false },
     ]);
   });
 });
