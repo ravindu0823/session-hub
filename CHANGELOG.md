@@ -5,6 +5,8 @@ All notable changes to Session Hub are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2026.12.28.1] - 2026-12-28
+
 ### Added
 
 - `hub list-check`: a `UserPromptSubmit` and `Stop` hook command for roles with `"checkList": true` in `roles.json`.
