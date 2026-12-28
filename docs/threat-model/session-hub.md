@@ -16,7 +16,7 @@ headless doorbell exit and `hub sessions last` with its restore script merged.
 | A2 `hub.db` | Masked message text with a full-text index, mail and decisions (mail text is not masked, secret-looking text is refused) |
 | A3 The relay's reach | One `claude -p` turn under the user's Claude Code login that sends a message into a live session |
 | A4 The user's approvals | Permission prompts in each session's own terminal |
-| A5 Hook exit codes | `hub guard`, `hub relay-guard`, `hub mail hook`, `hub mail wait` and `hub mail statusline` run inside every session; a wrong exit code blocks or allows tool calls |
+| A5 Hook exit codes | `hub guard`, `hub relay-guard`, `hub mail hook`, `hub mail wait`, `hub mail statusline` and `hub list-check` run inside every session; a wrong exit code blocks or allows tool calls |
 | A6 The installed binaries and HKCU Run values | Code that runs at every login |
 
 ## Actors
@@ -41,6 +41,7 @@ flowchart LR
     DB[(hub.db)]
     R[(roles.json)]
     W[(run/waiters/waiters.db)]
+    C[(run/listcheck/warned.db)]
     L[(run/*.log)]
   end
   D[hubd daemon] -->|read new bytes| T
@@ -50,6 +51,7 @@ flowchart LR
   CLI[hub CLI and TUI] -->|read, mail tables| DB
   H[hooks in every session] -->|read, mail bookmark| DB
   H -->|waiter lease, rung ids| W
+  H -->|question ids, times| C
   H -->|read| R
   H -->|exit code, one context line| CC[Claude Code session]
   CC -->|hub mail send, ask| CLI
@@ -78,7 +80,7 @@ commands (untrusted text and identifiers in, exit codes and context lines out); 
 | T9 | TB-B | Elevation | Mail, a decision answer or a doorbell line is taken as an approval for a permission prompt or a production step | The hub has no path that answers a prompt; mail is information only; the doorbell names ids, kinds and sender roles, never the text | Depends on each session's instructions to treat peer text as data |
 | T10 | TB-B | Denial of service | A broken hub blocks every tool call in every session | `hub guard` and the mail hooks fail open on every error, missing index or bad input; usage errors exit 1, never 2; a bad schedule is dropped alone instead of invalidating `roles.json` | A guarded role is unguarded while the hub is broken or before a new session is indexed (documented) |
 | T11 | TB-B | Elevation | A session started under another name or folder escapes its role's guard | Role policy by name pattern; a role can claim its start folder (`claimFolder`) so any interactive session started there is guarded and warned | Path aliases (short names, junctions, `subst`) do not match; shell tools are not matched; the guard is a guard rail, not a sandbox |
-| T12 | TB-B | Tampering | Hook input fields (tool input, prompts, file contents) get stored or logged | Each hook reads only named fields (`session_id`, `hook_event_name`, `tool_name`, `subagent_type`, `file_path`, `notebook_path`) and drops the rest; names shown back are capped and control characters replaced | None known |
+| T12 | TB-B | Tampering | Hook input fields (tool input, prompts, file contents) get stored or logged | Each hook reads only named fields (`session_id`, `hook_event_name`, `stop_hook_active`, `last_assistant_message` (checked in memory only), `tool_name`, `subagent_type`, `file_path`, `notebook_path`) and drops the rest; names shown back are capped and control characters replaced | None known |
 | T13 | TB-B | Denial of service | Schedules or mail pile up | Queued schedule mail blocks the next send; mail expires and is purged after 7 days; per-session send limits | Delivered but unacknowledged scheduled mail adds one per slot |
 | T14 | TB-D | Spoofing | Another program drives the tray's bridge or signals | The bridge is a child over stdin/stdout only; named events carry no data and only the current user can open them; `hub install` and `hub uninstall` stop only a pid whose executable image they verified (`isKillableImage`) | None known |
 | T19 | TB-B | Spoofing | A session takes a role it does not own by its name (`claude -n <role>` or a rename) and receives that role's queued mail or escapes its guard | Roles come from `roles.json` patterns with a profile, else the session's name; the relay refuses two live sessions with one name; a role can claim its start folder so a misnamed session there is still guarded and flagged | A role is a name, not an identity: any session the user starts can take it |
@@ -89,6 +91,7 @@ commands (untrusted text and identifiers in, exit codes and context lines out); 
 | T24 | TB-D | Denial of service | Malformed or oversized frames on the bridge, or a pid reused before a stop | The bridge parses one bounded JSON line per request and answers errors without crashing; stops check the process image and start time | None known |
 | T25 | TB-B | Denial of service | A doorbell waiter (up to 24 h per session) blocks an exe replacement, outlives the hub, or holds a headless `claude -p` run open (it does not exit while an asyncRewake hook runs) | A waiter exits within a second when `run\daemon.stopped` or `bin\hub.exe.new` exists or `hub.db` is gone; one waiter per session; in an unattended session (an `sdk-*` entry point, attended not `1`) `hub mail wait` exits at once and `hub mail hook` does not wait for the index | A headless run on a Claude Code version that sets neither variable still waits until `--max-minutes` |
 | T26 | TB-E | Tampering, elevation | Forged index rows (session id, folder, profile, role) make `scripts/launcher/restore-sessions.ps1` run or print a command that does more than resume a session | Index values are untrusted: a session id must match `[A-Za-z0-9-]`, a folder must be a plain local path (drive letter, an allowlist of characters, no quotes of any kind, `..`, `$`, `;` or control characters) inside the role's owner-written `folder` when it has one, checked before any file system call; printed calls quote paths with PowerShell's own escaping; nothing starts without `-Role`, while the daemon is stopped, or for a live role; values that fail are skipped without being printed | A same-user process can still choose which ended session of a role is resumed (out of scope as an attacker); the live check is one read of the index |
+| T27 | TB-B | Elevation, tampering | A `hub list-check` warning carries stored text into a session: the owner's old words are taken as a new approval, or forged text (any session can take the relay's name) steers the session or closes an open question | The warning says it is information, not an approval; the words are quoted, cut at 120 characters and cleaned to one line (`src/listcheck/cli.ts`); it never changes, hides or closes a question; only roles with `checkList` get it; a Stop warning is skipped when `stop_hook_active` is set, so it cannot loop; every failure exits 0 | A forged relay message can make a question look answered: the session has to check it |
 | T15 | TB-E | Information disclosure | Another Windows user reads `hub.db` | Owner-only ACL on the data folder (`ensurePrivateDir`) | No encryption at rest (accepted; same class as the plain transcripts) |
 | T16 | TB-E | Repudiation | No record of what the hub sent | `run\relay.log` traces each relay run without the text; mail and decisions are stored with sender role and session | Logs are local and editable by the user (single-user tool) |
 | T17 | A6 | Tampering | A modified build is installed and runs at every login | `hub install` refuses a build from uncommitted changes unless forced; a release needs a passing Windows test report; CI runs tests, CodeQL and Semgrep; actions pinned by SHA | The user can install any build they choose |

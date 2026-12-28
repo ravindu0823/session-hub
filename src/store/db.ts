@@ -4,6 +4,7 @@ import type { TailState } from "../ingest/tail";
 import { MailStore } from "../mail/store";
 import { answeredIds } from "../status/answered";
 import type { Status, WaitingItem } from "../status/extract";
+import type { OwnerLine } from "../status/repeats";
 import { MIGRATIONS } from "./schema";
 
 export interface SessionRow {
@@ -479,6 +480,28 @@ export class Store {
         .all({ sid: sessionId, ts: beforeTs, uuid: beforeUuid, limit }) as Row[];
     }
     return rows.reverse().map(toMessage);
+  }
+
+  /** The owner's own and relayed messages in every session since `sinceIso`, newest first. */
+  ownerLines(sinceIso: string): OwnerLine[] {
+    return this.db
+      .query(
+        `SELECT m.ts, s.name AS tab, m.text FROM messages m JOIN sessions s USING (session_id)
+          WHERE m.ts >= ? AND (m.role = 'owner' OR (m.role = 'peer' AND m.from_name = ?))
+          ORDER BY m.ts DESC, m.id DESC`,
+      )
+      .all(sinceIso, RELAY_NAME) as OwnerLine[];
+  }
+
+  /** The texts of a session's own replies, newest first. */
+  recentReplies(sessionId: string, limit: number): string[] {
+    const rows = this.db
+      .query(
+        `SELECT text FROM messages WHERE session_id = ? AND role = 'assistant'
+          ORDER BY ts DESC, id DESC LIMIT ?`,
+      )
+      .all(sessionId, limit) as { text: string }[];
+    return rows.map((r) => r.text);
   }
 
   search(q: string, limit: number): SearchHit[] {

@@ -40,6 +40,7 @@ src/
   discovery/               `claude agents --json` reader, sessions folder watch
   ingest/                  incremental transcript tail and record classification
   status/                  Progress / What's remaining / Waiting on you extraction
+  listcheck/               `hub list-check`, the open-list hook, and its record of what it warned about
   mail/                    mail between sessions by role, decisions, roles.json, `hub mail|ask|answer|decisions|roles`
   send/                    relay command and SHA-256 delivery verification
   store/                   SQLite schema, migrations and queries
@@ -121,6 +122,12 @@ scripts/                   build, install/uninstall helpers, Windows report, GUI
   mail ids, kinds and sender roles. It never waits in an unattended session (an `sdk-*` `CLAUDE_CODE_ENTRYPOINT` and
   `CLAUDE_CODE_SESSION_ATTENDED` not `1`: `claude -p`, SDK runs), because `claude -p` does not exit while an
   asyncRewake hook runs.
+  `hub list-check` reads Claude Code's UserPromptSubmit and Stop input on stdin: only `hook_event_name`, `session_id`,
+  `stop_hook_active` and, on Stop, `last_assistant_message`, which is checked in memory and dropped; nothing of it is
+  stored or logged. It reads the owner's and the relay's indexed messages of the last 7 days and keeps
+  `run\listcheck\warned.db` (its own SQLite file, never hub.db: session id, event, question id and two times; rows
+  older than 7 days are dropped). Its output is information for the session, never an approval, and it never changes,
+  hides or closes a question. It always exits 0.
   A waiter is a `bin\hub.exe` process that can live up to 24 h per session; it exits within a second
   when `run\daemon.stopped` or `bin\hub.exe.new` exists or hub.db is gone, so install and uninstall can replace or
   remove the exe.

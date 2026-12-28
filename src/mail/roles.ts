@@ -66,6 +66,8 @@ export interface RoleEntry {
    * guard and a "not <role>" warning when it runs under another name. Never changes its mail role.
    */
   claimFolder: boolean;
+  /** `hub list-check` warns this role's sessions about open list items the owner already answered. */
+  checkList: boolean;
 }
 
 export interface RolesConfig {
@@ -241,6 +243,9 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
   if (v.claimFolder !== undefined && typeof v.claimFolder !== "boolean") {
     throw new RolesConfigError(`"${role}": claimFolder must be true or false`);
   }
+  if (v.checkList !== undefined && typeof v.checkList !== "boolean") {
+    throw new RolesConfigError(`"${role}": checkList must be true or false`);
+  }
   const folder = optionalPath(v.folder, role, "folder");
   if (v.claimFolder === true && folder === null) {
     throw new RolesConfigError(`"${role}": claimFolder needs a folder`);
@@ -260,6 +265,7 @@ function parseEntry(v: unknown, seen: Set<string>): RoleEntry {
     questionPrefix: optionalMatch(v.questionPrefix, PREFIX_RE, role, "questionPrefix"),
     guard: parseGuard(v.guard, role),
     claimFolder: v.claimFolder === true,
+    checkList: v.checkList === true,
   };
 }
 

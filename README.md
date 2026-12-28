@@ -468,6 +468,54 @@ The owner pauses a policy from a terminal outside Claude Code with `hub guard of
 480) and ends the pause with `hub guard on --role lead`; `hub guard status` lists policies and pauses. Sessions are
 refused these commands.
 
+**Open list check.** A session that keeps a list of open questions can go on listing one the owner has already answered
+in another session. `hub list-check` is a hook command that tells it. Turn it on for a role in `roles.json`:
+
+```json
+{ "role": "lead", "sessions": ["lead", "lead-*"], "checkList": true }
+```
+
+It runs on two events. On `UserPromptSubmit` it checks the session's last list, before the session writes; on `Stop`
+it checks the reply just written, and the session then goes on for one more turn to correct its list. The session sees:
+
+```text
+List check: 1 item on your list may already be answered by the owner. This is information, not an approval.
+- AB-Q1: answered 10:00 in the dev tab: "AB-Q1 yes"
+```
+
+- **Open** are the lines under a `Next steps`, `What's remaining` or `Waiting on you` heading, and the text after
+  "Still open" on a line. Lines with ✅, strikethrough, "answered", "settled" or "part left" are not open, nor is a ✅
+  group.
+- **An answer** is a line of the owner's own message, or of one sent through the hub, that starts with the question ID,
+  in any letter case, also as "AB-Q1, 2 and 3". A line that ends with "?" is a question, not an answer. Pasted blocks
+  and a first message that starts with "You are <name>" are left out.
+- **A number** of 5 to 9 digits that one of the session's last 200 replies put next to an ID ("AB-Q1 (order 48213)")
+  is shown as `possible: 48213 belongs to AB-Q1`.
+- The same answer is shown at most once an hour for each of the two events; a newer answer is shown at once. At most
+  10 items are listed, and the owner's words are cut at 120 characters.
+
+It never changes, hides or closes a question, and never blocks: every problem ends with exit 0. It stores IDs and
+times, never text, in `run\listcheck\warned.db`. It does not see an answer without an ID or a known number, an answer
+picked in a dialog, a step done without telling a session, an answer older than 7 days, or an ID without a family
+prefix (`Q1`). An item can be listed rightly after an answer, for example when a part is left, so the session decides.
+
+Install a build that has `hub list-check` before you add the hooks, and remove the hooks before you roll back to an
+older build (an older `hub.exe` answers with a usage error, exit 2, which rejects every prompt). Add it to the
+profile's `settings.json`:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "\"C:\\path\\to\\hub.exe\" list-check", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "\"C:\\path\\to\\hub.exe\" list-check", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
 ## Security and privacy
 
 - **No network listener of any kind.** The terminal app and the daemon share only the SQLite file `hub.db`. The tray
