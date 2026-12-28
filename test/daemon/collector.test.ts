@@ -464,9 +464,9 @@ describe("runDaemon", () => {
     delete process.env.FAKE_AGENTS_EXIT;
     clock += 8_000;
     fire();
-    await waitFor(() => store.getMeta("stale_since:claude") === null);
+    // The mark is cleared before the session row is written: wait for the row as well.
+    await waitFor(() => store.getMeta("stale_since:claude") === null && session(S1) !== undefined);
     expect(calls).toEqual([t0, t0 + 2_000, t0 + 6_000, t0 + 14_000]);
-    expect(session(S1)).toBeDefined();
   });
 
   test("after a restart with agents failing, stored live sessions are still tailed", async () => {
